@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { MusicPlayback } from '../music'
 import type { Point } from '../tree'
+import { createChoreography } from './choreography'
 import { addPhotoOrnaments } from './photos'
 import { addTreeVisuals, maxTreeParticles } from './treeVisual'
 
@@ -12,6 +13,7 @@ export type AlbumScene = {
   burst(origin: Point): void
   setPhotoSources?(sources: string[]): void
   setPlayerOpen?(open: boolean): void
+  holdTree?(): void
   destroy(): void
 }
 
@@ -104,7 +106,8 @@ export function mountThreeAlbum(
   const visuals = addTreeVisuals(scene)
   let dirty = true
   const invalidate = () => { dirty = true }
-  const photos = addPhotoOrnaments(scene, buttons, mobile, invalidate)
+  const choreography = createChoreography()
+  const photos = addPhotoOrnaments(scene, buttons, mobile, visuals.halo, invalidate)
   const fireworks = makeFireworks(scene, visuals.halo)
   photos.sources(initialPhotos)
 
@@ -210,22 +213,25 @@ export function mountThreeAlbum(
     musicMotion = THREE.MathUtils.lerp(musicMotion, soundtrack ? 1 : 0, damping)
     musicAccent = THREE.MathUtils.lerp(musicAccent, accent, damping)
     const automatic = !still && !drag && time > resumeSpin
+    const flight = choreography.update(soundtrack, time, elapsed, automatic && intro === 1 && spreadTarget === 0, still)
+    const sweep = flight.amount * (1 - spread)
     if (automatic) {
-      goalTurn += elapsed * (.126 + musicMotion * .033)
+      goalTurn += elapsed * (.126 + musicMotion * .033 + sweep * .17)
       cameraTime += elapsed * (.44 + musicMotion * .15)
     }
     cameraMotion = THREE.MathUtils.lerp(cameraMotion, automatic ? 1 - spread : 0, still ? 1 : 1 - Math.exp(-elapsed * 2.7))
     turn = THREE.MathUtils.lerp(turn, goalTurn, damping)
     tilt = THREE.MathUtils.lerp(tilt, goalTilt, damping)
     const cameraSweep = Math.sin(cameraTime) * (1 - musicMotion * .48) + Math.sin(dancePhase / 8) * musicMotion * .48
-    const elevation = tilt + Math.sin(cameraTime * .56 - .6) * .15 * cameraMotion
+    const elevation = tilt + Math.sin(cameraTime * .56 - .6) * .15 * cameraMotion + sweep * (.12 + .16 * flight.leap)
     const heading = turn + Math.sin(cameraTime * .71) * .15 * cameraMotion
-    const dolly = distance * (1 + (1 - intro) * .15 + (.045 + cameraSweep * .079 - musicAccent * .025) * cameraMotion)
+    const pullBack = sweep * (.19 - flight.leap * .075)
+    const dolly = distance * (1 + (1 - intro) * .15 + pullBack + (.045 + cameraSweep * .079 - musicAccent * .025) * cameraMotion)
     const heightOffset = .24 + cameraSweep * .22 * cameraMotion
     const radius = dolly * Math.cos(elevation)
     camera.position.set(Math.sin(heading) * radius, heightOffset + Math.sin(elevation) * dolly, Math.cos(heading) * radius)
     camera.lookAt(0, heightOffset, 0)
-    camera.rotateZ(Math.sin(cameraTime * .72) * .024 * cameraMotion)
+    camera.rotateZ(Math.sin(cameraTime * .72) * .024 * cameraMotion + Math.sin(flight.spin * .5) * .073 * sweep)
     camera.updateMatrixWorld()
 
     const cssValue = spread.toFixed(3)
@@ -236,9 +242,9 @@ export function mountThreeAlbum(
     const seconds = still ? 0 : time / 1000
     pointer.attraction = THREE.MathUtils.lerp(pointer.attraction, pointer.active && !drag && !still ? 1 : 0, damping)
     visuals.pointer(pointer.x, pointer.y, width, height, pointer.attraction)
-    visuals.update(seconds, intro, spread, musicAccent)
+    visuals.update(seconds, intro, spread, musicAccent, flight)
     photos.update(camera, {
-      width, height, time: seconds, intro, spread, reduced: still, playerOpen,
+      width, height, time: seconds, intro, spread, reduced: still, playerOpen, flight,
       dance: { phase: dancePhase, intensity: melody, accent: musicAccent },
     })
     fireworks.update(time)
@@ -278,6 +284,8 @@ export function mountThreeAlbum(
     const target = event.target
     if (event.button !== 0 || drag || !(target === canvas || (target instanceof Element && target.closest('.photo-star')))) return
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, moved: false }
+    // A flying photo can move out from under a fingertip between press and release.
+    if (target instanceof Element) target.closest('.photo-star')?.setPointerCapture(event.pointerId)
   }
 
   function move(event: PointerEvent) {
@@ -310,6 +318,7 @@ export function mountThreeAlbum(
 
   function end(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.id) return
+    if (event.type === 'lostpointercapture' && host.hasPointerCapture(event.pointerId)) return
     if (drag.moved) {
       resumeSpin = performance.now() + 1250
       suppressClickUntil = performance.now() + 280
@@ -361,6 +370,9 @@ export function mountThreeAlbum(
 
   return {
     position: photos.position,
+    holdTree() {
+      choreography.hold(performance.now())
+    },
     setPhotoSources(sources) {
       photos.sources(sources)
       invalidate()
@@ -371,6 +383,7 @@ export function mountThreeAlbum(
       if (width <= 760) resize()
     },
     replay() {
+      choreography.hold(performance.now())
       spread = spreadTarget = 0
       motion = null
       start = reduced.matches ? null : performance.now()

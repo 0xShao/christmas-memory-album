@@ -192,6 +192,7 @@ export default function App() {
   const nextStar = albumPhotos.findIndex((_, index) => !opened.has(index))
 
   function switchScene(open: boolean) {
+    if (!open) starfield.current?.holdTree?.()
     sceneState.current.scattered = open
     sceneState.current.interacted = true
     setScattered(open)

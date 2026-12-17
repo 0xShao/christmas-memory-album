@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { randomGenerator } from '../tree'
+import type { Flight } from './choreography'
 
 export const treeBottom = -3.95
 export const treeTop = 4.05
@@ -23,6 +24,11 @@ const vertexShader = `
   uniform vec2 uViewport;
   uniform float uAttraction;
   uniform float uBeat;
+  uniform float uFlight;
+  uniform float uSpin;
+  uniform float uPhrase;
+  uniform float uEnergy;
+  uniform float uReturnLight;
   attribute vec3 aLoose;
   attribute vec3 aColor;
   attribute float aSize;
@@ -42,6 +48,25 @@ const vertexShader = `
     vec3 away = aLoose * vec3(1.42, 1.03, 1.46);
     away.xz = rotate(away.xz, uSpread * 1.7 + aPhase * .29);
     vec3 p = mix(mix(from, position, uIntro), away, uSpread);
+    if (uFlight > 0.001) {
+      float band = floor(clamp(aLoose.y / 8.8 + 0.5, 0.0, 0.999) * 3.0);
+      float lane = band - 1.0;
+      float angle = aPhase + uSpin * (2.0 * abs(lane) - 1.0) + 0.34 * lane;
+      float delay = fract(aPhase * 31.42);
+      float jump = clamp((uPhrase - 13.0 - delay * 3.9 - band * 0.8) / 4.55, 0.0, 1.0);
+      float arc = 4.0 * jump * (1.0 - jump);
+      float radius = 4.32 - abs(lane) * 0.83 + uEnergy * 0.46 + uBeat * 0.40;
+      float offset = sin(aPhase * 78.0 + uTime) * 0.26;
+      vec3 orbit = vec3(
+        cos(angle) * (radius + offset),
+        lane * 2.04 + cos(angle + band) * 0.61 + position.x * 0.25,
+        sin(angle) * (radius + offset)
+      );
+      float bow = (lane == 0.0 ? -0.88 : 0.86) * arc;
+      orbit.xz = orbit.xz * (1.0 - 2.0 * jump) + vec2(-orbit.z, orbit.x) * bow;
+      orbit.y += arc * (2.62 - 1.45 * lane + 0.65 * uEnergy);
+      p = mix(p, orbit, uFlight);
+    }
     p.y += sin(uTime * 1.13 + aPhase) * (.017 + .067 * uSpread);
     vec4 view = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * view;
@@ -50,9 +75,11 @@ const vertexShader = `
     gl_Position.xy += delta * gl_Position.w * pull * uAttraction * 0.52;
     float distanceScale = 19.0 / max(8.0, -view.z);
     float twinkle = .5 + .5 * sin(uTime * 1.76 + aPhase);
-    gl_PointSize = clamp(aSize * uPixelRatio * distanceScale * (1.0 + uBeat * .26), 1.1, 28.0);
+    float sweepHeight = (uPhrase - 25.0) * 1.75 - 4.5;
+    float sweep = uReturnLight * (1.0 - smoothstep(0.0, 0.95, abs(position.y - sweepHeight)));
+    gl_PointSize = clamp(aSize * uPixelRatio * distanceScale * (1.0 + uBeat * .26 + sweep * .85), 1.1, 28.0);
     vColor = mix(aColor, vec3(.47, .53, 1.0), uSpread * .32);
-    vLight = (.58 + .58 * twinkle + uBeat * .26 + pull * uAttraction) * clamp(1.39 + view.z * .025, .60, 1.0);
+    vLight = (.58 + .58 * twinkle + uBeat * .26 + pull * uAttraction + sweep * .8) * clamp(1.39 + view.z * .025, .60, 1.0);
   }
 `
 
@@ -110,6 +137,8 @@ function treeParticles() {
       uTime: { value: 0 }, uIntro: { value: 0 }, uSpread: { value: 0 }, uPixelRatio: { value: 1 },
       uPointer: { value: new THREE.Vector2() }, uViewport: { value: new THREE.Vector2() },
       uAttraction: { value: 0 }, uBeat: { value: 0 },
+      uFlight: { value: 0 }, uSpin: { value: 0 }, uPhrase: { value: 0 }, uEnergy: { value: 0 },
+      uReturnLight: { value: 0 },
     },
     vertexShader, fragmentShader, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   })
@@ -258,7 +287,6 @@ export function addTreeVisuals(scene: THREE.Scene) {
     map: halo, color: '#ffce7c', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }))
   glow.position.copy(star.position)
-  glow.scale.set(3.7, 3.7, 1)
   glow.renderOrder = 1
   const shimmer = driftingLights(halo, '#ffe0a6', 168, .24, 8.2, 307)
   const bokeh = driftingLights(halo, '#a7a6ff', 68, .56, 13.5, 219)
@@ -293,8 +321,14 @@ export function addTreeVisuals(scene: THREE.Scene) {
       shimmer.geometry.setDrawRange(0, count >= 5000 ? 168 : 102)
       bokeh.geometry.setDrawRange(0, count >= 5000 ? 68 : 42)
     },
-    update(time: number, intro: number, spread: number, beat: number) {
-      const coherent = intro ** 2 * (1 - spread)
+    update(time: number, intro: number, spread: number, beat: number, flight: Flight) {
+      const airborne = flight.amount * (1 - spread)
+      const coherent = intro ** 2 * (1 - spread) * (1 - airborne)
+      particles.material.uniforms.uFlight.value = airborne
+      particles.material.uniforms.uSpin.value = flight.spin
+      particles.material.uniforms.uPhrase.value = flight.beat
+      particles.material.uniforms.uEnergy.value = flight.energy
+      particles.material.uniforms.uReturnLight.value = flight.returnLight * (1 - spread)
       particles.material.uniforms.uTime.value = time
       particles.material.uniforms.uBeat.value = beat
       particles.material.uniforms.uIntro.value = intro
@@ -305,9 +339,11 @@ export function addTreeVisuals(scene: THREE.Scene) {
       ribbons.glints.material.uniforms.uLight.value = coherent * (.76 + beat * .22)
       ribbons.groups.visible = coherent > .01
       star.visible = coherent > .05
-      star.scale.setScalar(.45 + .55 * coherent)
+      const crownFlash = flight.returnLight * THREE.MathUtils.smoothstep(flight.beat, 29, 30)
+      star.scale.setScalar((.45 + .55 * coherent + .22 * crownFlash) * (1 - airborne))
       star.rotation.y = .24 + time * .11
-      glow.material.opacity = coherent * (.78 + Math.sin(time * 1.6) * .08 + beat * .1)
+      glow.scale.setScalar(3.7 + crownFlash * 2.6)
+      glow.material.opacity = coherent * (.78 + Math.sin(time * 1.6) * .08 + beat * .1 + crownFlash * .2)
       pool.material.opacity = coherent * (.34 + beat * .15)
       shimmer.material.opacity = .42 + spread * .1 + beat * .2
       shimmer.rotation.y = time * .023
@@ -315,9 +351,9 @@ export function addTreeVisuals(scene: THREE.Scene) {
       bokeh.material.opacity = .41 + spread * .14
       bokeh.rotation.y = -time * .011
       bokeh.position.y = Math.sin(time * .27 + .5) * .78
-      rings.visible = spread < .96
+      rings.visible = spread < .96 && airborne < .95
       for (const ring of rings.children as THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>[]) {
-        ring.material.opacity = (ring.material.color.r > .2 ? .28 : .18) * (1 - spread)
+        ring.material.opacity = (ring.material.color.r > .2 ? .28 : .18) * (1 - spread) * (1 - airborne)
       }
     },
   }

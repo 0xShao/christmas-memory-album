@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { randomGenerator, starAnchors } from '../tree'
+import { flyPhoto, type Flight } from './choreography'
 import { canopyRadius, crownY, treeBottom, treeTop } from './treeVisual'
 
 const frameWidth = .59
@@ -15,6 +16,7 @@ type PhotoFrame = {
   spread: number
   reduced: boolean
   playerOpen: boolean
+  flight: Flight
   dance: { phase: number; intensity: number; accent: number }
 }
 
@@ -90,7 +92,53 @@ const gallerySlots = [5, 6, 5, 6, 5, 5].flatMap((count, row) =>
   })),
 )
 
-export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement[], mobile: boolean, invalidate: () => void) {
+function addTrails(scene: THREE.Scene, halo: THREE.Texture, count: number, mobile: boolean) {
+  const length = mobile ? 10 : 16
+  const positions = new Float32Array(count * length * 3)
+  const colors = new Float32Array(positions.length)
+  for (let index = 0; index < count * length; index++) {
+    const brightness = (1 - index % length / length) ** 1.5
+    colors.set([brightness, brightness * .62, brightness * .25], index * 3)
+  }
+  const geometry = new THREE.BufferGeometry()
+  const vertices = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  geometry.setAttribute('position', vertices)
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  const material = new THREE.PointsMaterial({
+    map: halo, size: mobile ? .45 : .33, transparent: true, depthWrite: false,
+    vertexColors: true, blending: THREE.AdditiveBlending, toneMapped: false,
+  })
+  const sparks = new THREE.Points(geometry, material)
+  sparks.frustumCulled = false
+  sparks.visible = false
+  scene.add(sparks)
+  let lastSample = -1
+
+  return (photos: { group: THREE.Group }[], time: number, amount: number) => {
+    sparks.visible = amount > .025
+    if (!sparks.visible) {
+      lastSample = -1
+      return
+    }
+    material.opacity = amount
+    if (time - lastSample < .024) return
+    const restart = lastSample < 0 || time - lastSample > .25
+    for (let index = 0; index < photos.length; index++) {
+      const start = index * length * 3
+      const end = start + length * 3
+      if (!restart) positions.copyWithin(start + 3, start, end - 3)
+      photos[index].group.position.toArray(positions, start)
+      if (restart) {
+        for (let i = start + 3; i < end; i += 3) positions.copyWithin(i, start, start + 3)
+      }
+    }
+    vertices.needsUpdate = true
+    lastSample = time
+  }
+}
+
+export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement[], mobile: boolean, halo: THREE.Texture, invalidate: () => void) {
+  const updateTrails = addTrails(scene, halo, buttons.length, mobile)
   const frame = new THREE.BoxGeometry(frameWidth, frameHeight, .056)
   const paper = new THREE.MeshStandardMaterial({
     color: '#e7bd7c', emissive: '#a65620', emissiveIntensity: .15, metalness: .41, roughness: .38,
@@ -152,7 +200,7 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
     },
     position(index: number) { return ornaments[index].screen },
     update(camera: THREE.PerspectiveCamera, state: PhotoFrame) {
-      const { width, height, time, intro, spread, reduced, playerOpen, dance } = state
+      const { width, height, time, intro, spread, reduced, playerOpen, dance, flight } = state
       camera.getWorldDirection(viewDirection)
       const compact = width <= 760
       const compactPlayer = compact && playerOpen
@@ -184,6 +232,7 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
           moving.set(Math.cos(phase) * distance, (slot.y - .5) * (1 - intro) * 6, Math.sin(phase) * distance)
           position.multiplyScalar(intro).add(moving)
         }
+        const flying = flight.amount > .001 ? flyPhoto(position, index, flight, dance.accent) * (1 - spread) : 0
         position.lerp(target, spread)
         position.y += (sway * .048 + lift * .073) * spread
         position.x += Math.cos(angle) * arc * .58
@@ -191,13 +240,14 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
         group.position.copy(position)
         group.quaternion.copy(camera.quaternion)
         group.rotateOnWorldAxis(up, Math.sin(angle) * .33 * (1 - spread * .55) + sway * .13 + lift * .09)
-        group.rotateZ(Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12)
+        const bank = Math.sin(flight.spin + angle) * flying * .34
+        group.rotateZ(Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12 + bank)
 
         const pixels = compact ? Math.min(35, width * .084, galleryHeight * height / 6.9) : Math.min(66, width * .048)
         const galleryScale = pixels * (2 * depth * tangent) / (height * frameWidth)
-        const naturalScale = .76 + (index % 4) * .066
+        const naturalScale = .76 + (index % 4) * .066 + flying * (.44 - .08 * flight.leap)
         group.scale.setScalar(THREE.MathUtils.lerp(naturalScale, galleryScale, spread) * (.22 + .78 * intro) * (1 + lift * .13))
-        group.visible = index !== 0 || spread > .09
+        group.visible = index !== 0 || spread > .09 || flying > .12
         if (group.visible) {
           group.updateMatrix()
           frames.setMatrixAt(visibleCount, group.matrix)
@@ -222,6 +272,7 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
         mesh.count = visibleCount
         mesh.instanceMatrix.needsUpdate = true
       }
+      updateTrails(ornaments, time, flight.amount * (1 - spread))
     },
     dispose() {
       frames.dispose()
