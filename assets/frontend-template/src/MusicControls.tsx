@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { createMusicPlayer, songNames, type MusicPlayback } from './music'
 import { connectYouTubeClock } from './youtubeClock'
+import { show } from './show'
 
 const [christmasAudio] = Object.values(import.meta.glob<string>(
   './assets/music/all-i-want-for-christmas-is-you.{mp3,m4a,wav,aac}',
@@ -24,8 +25,8 @@ const originals = [
     apple: 'https://music.apple.com/us/song/1777295881',
     bpm: 150,
     // Leave a little air before the second vocal entrance at 00:56.700.
-    startAt: 56.62,
-    beatStart: 56.75,
+    startAt: show.start,
+    beatStart: show.beat,
   },
 ]
 const fileIndex = songNames.length + originals.length
@@ -33,9 +34,10 @@ const fileIndex = songNames.length + originals.length
 type MusicControlsProps = {
   playback: MutableRefObject<(() => MusicPlayback | null) | null>
   onOriginalVisible(open: boolean): void
+  onFinale(): void
 }
 
-export default function MusicControls({ playback, onOriginalVisible }: MusicControlsProps) {
+export default function MusicControls({ playback, onOriginalVisible, onFinale }: MusicControlsProps) {
   const [song, setSong] = useState(songNames.length + 1)
   const [status, setStatus] = useState<'paused' | 'loading' | 'playing' | 'unavailable'>('paused')
   const [showOriginal, setShowOriginal] = useState(false)
@@ -72,7 +74,10 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
 
     const frame = document.createElement('iframe')
     const params = new URLSearchParams({ playsinline: '1', rel: '0', enablejsapi: '1', origin: location.origin })
-    if (original.startAt) params.set('start', String(Math.floor(original.startAt)))
+    if (original.startAt) {
+      params.set('start', String(Math.floor(original.startAt)))
+      params.set('end', String(Math.round(show.end)))
+    }
     frame.src = `https://www.youtube-nocookie.com/embed/${original.video}?${params}`
     frame.title = `${original.title} 官方视频`
     frame.referrerPolicy = 'strict-origin-when-cross-origin'
@@ -90,13 +95,17 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
     }
   }, [original, playback, recordingTrack, showOriginal])
 
-  async function play(index: number, file = localSong) {
+  async function play(index: number, file = localSong, preview = false) {
     const ticket = ++request.current
     player.current ??= createMusicPlayer()
     setStatus('loading')
     try {
       const audio = index === fileIndex ? file : originals[index - songNames.length]?.audio
-      await player.current.play(index, audio, originals[index - songNames.length]?.startAt)
+      const start = originals[index - songNames.length]?.startAt
+      await player.current.play(index, audio, start ? {
+        start: preview ? show.preview : start, end: show.end, restart: preview,
+        finish() { if (ticket === request.current) setStatus('paused') },
+      } : undefined)
       if (ticket === request.current) setStatus('playing')
     } catch {
       if (ticket === request.current) setStatus('unavailable')
@@ -175,6 +184,10 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
           </optgroup>
           {localSong && <option value={fileIndex}>{localSong.name}</option>}
         </select>
+        {recordingTrack?.audio && (
+          <button className="finale-play" type="button" disabled={status === 'loading'}
+            onClick={() => { onFinale(); void play(song, undefined, true) }}>看结尾</button>
+        )}
         {status === 'unavailable' && <span className="music-error" role="status">音乐暂时无法播放</span>}
       </div>
       {original && showOriginal && (

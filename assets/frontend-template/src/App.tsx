@@ -271,7 +271,10 @@ export default function App() {
           </div>
           <div className="guide"><span className="gift-icon" aria-hidden="true" /> <span className="guide-click">点击</span><span className="guide-tap">轻点</span>亮星，拆开礼物</div>
         </div>
-        <MusicControls playback={playback} onOriginalVisible={layoutForPlayer} />
+        <MusicControls playback={playback} onOriginalVisible={layoutForPlayer} onFinale={() => {
+          starfield.current?.finishIntro()
+          if (scattered) switchScene(false)
+        }} />
         <button className="replace-button" type="button" onClick={() => setEditing(true)}>替换照片</button>
       </footer>
 

@@ -19,7 +19,7 @@ test('the song visits each formation and the title lines land on hearts', () => 
       flyPhoto(point.set(0, 0, 0), i, flight)
       assert.ok(point.length() < 7)
     }
-    if ([93.6, 137.6, 195.2, 208.2].some(t => Math.abs(seconds - t) < .017)) {
+    if ([93.6, 137.6, 195.2].some(t => Math.abs(seconds - t) < .017)) {
       assert.equal(flight.shape, 'heart')
       assert.ok(flight.heart > .97)
       const reverse = view.clone().invert()
@@ -55,4 +55,20 @@ test('a stronger signal changes the motion without moving the musical cue', () =
     return f.path[3]
   }
   assert.ok(position(.9).distanceTo(position(.1)) > .5)
+})
+
+test('the final long note launches from the crown, lands once, and holds until replay', () => {
+  const director = createChoreography()
+  const frame = seconds => director.update(track(seconds), seconds * 1000, 1 / 60, true, false)
+  assert.equal(frame(195.2).shape, 'heart')
+  assert.equal(frame(201.98).shape, 'tree')
+  assert.equal(frame(202.2).summit, 1)
+  assert.equal(frame(202.2).descent, 0)
+  assert.ok(Math.abs(frame(204.625).descent - .5) < .001)
+  assert.equal(frame(207.05).descent, 1)
+  assert.equal(frame(207.96).settled, 1)
+  const stopped = director.update(null, 209000, 1 / 60, true, false)
+  assert.equal(stopped.settled, 1)
+  assert.equal(stopped.amount, 0)
+  assert.equal(frame(56.62).summit, 0)
 })

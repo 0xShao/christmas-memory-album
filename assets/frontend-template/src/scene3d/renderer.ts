@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { MusicPlayback } from '../music'
 import type { Point } from '../tree'
 import { createChoreography } from './choreography'
+import { trackPoint } from './santa'
 import { addPhotoOrnaments } from './photos'
 import { addTreeVisuals, maxTreeParticles } from './treeVisual'
 
@@ -135,6 +136,12 @@ export function mountThreeAlbum(
   let spreadCss = ''
   let cameraTime = 0
   let cameraMotion = 0
+  const finish = trackPoint(0, new THREE.Vector3())
+  const landing = new THREE.Vector3()
+  let finaleView = 0
+  let homeHeading: number | null = null
+  let manualView = false
+  let landed = false
   let dancePhase = 0
   let musicMotion = 0
   let musicAccent = 0
@@ -217,27 +224,42 @@ export function mountThreeAlbum(
     const automatic = !still && !drag && time > resumeSpin
     const flight = choreography.update(soundtrack, time, elapsed, automatic && intro === 1 && spreadTarget === 0, still)
     const sweep = flight.amount * (1 - spread)
+    if (flight.summit < .001) {
+      if (homeHeading !== null && finaleView > .95) turn = goalTurn = homeHeading
+      homeHeading = null
+      manualView = false
+      landed = false
+    } else if (homeHeading === null && !manualView) {
+      const angle = Math.atan2(finish.x, finish.z) - turn
+      homeHeading = turn + Math.atan2(Math.sin(angle), Math.cos(angle))
+    }
+    if ((drag?.moved || spreadTarget) && homeHeading !== null) {
+      if (finaleView > .95) turn = goalTurn = homeHeading
+      manualView = true
+      homeHeading = null
+    }
+    finaleView = THREE.MathUtils.lerp(finaleView, homeHeading === null ? 0 : flight.summit * (1 - spread), damping)
     if (!drag && !still && Math.abs(momentum) > .001) {
       goalTurn += momentum * elapsed
       momentum *= Math.exp(-3.85 * elapsed)
     }
     if (automatic) {
-      goalTurn += elapsed * (.126 + musicMotion * .033 + sweep * .17)
+      goalTurn += elapsed * (.126 + musicMotion * .033 + sweep * .17) * (1 - finaleView)
       cameraTime += elapsed * (.44 + musicMotion * .15)
     }
     cameraMotion = THREE.MathUtils.lerp(cameraMotion, automatic ? 1 - spread : 0, still ? 1 : 1 - Math.exp(-elapsed * 2.7))
     turn = THREE.MathUtils.lerp(turn, goalTurn, damping)
     tilt = THREE.MathUtils.lerp(tilt, goalTilt, damping)
     const cameraSweep = Math.sin(cameraTime) * (1 - musicMotion * .48) + Math.sin(dancePhase / 8) * musicMotion * .48
-    const elevation = tilt + Math.sin(cameraTime * .56 - .6) * .15 * cameraMotion + sweep * (.12 + .16 * flight.leap)
-    const heading = turn + Math.sin(cameraTime * .71) * .15 * cameraMotion
+    const elevation = THREE.MathUtils.lerp(tilt + Math.sin(cameraTime * .56 - .6) * .15 * cameraMotion + sweep * (.12 + .16 * flight.leap), .09, finaleView)
+    const heading = THREE.MathUtils.lerp(turn + Math.sin(cameraTime * .71) * .15 * cameraMotion, homeHeading ?? turn, finaleView)
     const pullBack = sweep * (.19 - flight.leap * .075)
-    const dolly = distance * (1 + (1 - intro) * .15 + pullBack + (.045 + cameraSweep * .079 - musicAccent * .025) * cameraMotion)
-    const heightOffset = .24 + cameraSweep * .22 * cameraMotion
+    const dolly = distance * THREE.MathUtils.lerp(1 + (1 - intro) * .15 + pullBack + (.045 + cameraSweep * .079 - musicAccent * .025) * cameraMotion, 1.22 - flight.descent * .092, finaleView)
+    const heightOffset = THREE.MathUtils.lerp(.24 + cameraSweep * .22 * cameraMotion, .63 - flight.descent * .60, finaleView)
     const radius = dolly * Math.cos(elevation)
     camera.position.set(Math.sin(heading) * radius, heightOffset + Math.sin(elevation) * dolly, Math.cos(heading) * radius)
     camera.lookAt(0, heightOffset, 0)
-    camera.rotateZ(Math.sin(cameraTime * .72) * .024 * cameraMotion + Math.sin(flight.spin * .5) * .073 * sweep)
+    camera.rotateZ((Math.sin(cameraTime * .72) * .024 * cameraMotion + Math.sin(flight.spin * .5) * .073 * sweep) * (1 - finaleView))
     camera.updateMatrixWorld()
     choreography.place(camera.quaternion, musicAccent)
     const formation = sweep > .05 ? flight.shape : 'tree'
@@ -252,7 +274,13 @@ export function mountThreeAlbum(
     pointer.attraction = THREE.MathUtils.lerp(pointer.attraction, pointer.active && !drag && !still ? 1 : 0, damping)
     visuals.pointer(pointer.x, pointer.y, width, height, pointer.attraction)
     const ride = visuals.update(seconds, intro, spread, musicAccent, flight, camera)
-    if (host.dataset.ride !== ride) host.dataset.ride = ride
+    if (host.dataset.ride !== ride.mode) host.dataset.ride = ride.mode
+    if (host.dataset.action !== ride.action) host.dataset.action = ride.action
+    if (!landed && flight.descent === 1 && !still && spreadTarget === 0) {
+      landed = true
+      landing.copy(finish).project(camera)
+      fireworks.launch({ x: (1 + landing.x) * width / 2, y: (1 - landing.y) * height / 2 }, camera, width, height)
+    }
     photos.update(camera, {
       width, height, time: seconds, intro, spread, reduced: still, playerOpen, flight,
       dance: { phase: dancePhase, intensity: melody, accent: musicAccent },
@@ -401,6 +429,7 @@ export function mountThreeAlbum(
     },
     replay() {
       momentum = 0
+      choreography.resetFinale()
       choreography.hold(performance.now())
       spread = spreadTarget = 0
       motion = null
@@ -453,6 +482,7 @@ export function mountThreeAlbum(
       const geometries = new Set<THREE.BufferGeometry>()
       const materials = new Set<THREE.Material>()
       scene.traverse((object) => {
+        if (object instanceof THREE.InstancedMesh) object.dispose()
         if ('geometry' in object && object.geometry instanceof THREE.BufferGeometry) geometries.add(object.geometry)
         if ('material' in object) {
           const value = object.material
@@ -473,6 +503,7 @@ export function mountThreeAlbum(
       delete host.dataset.quality
       delete host.dataset.formation
       delete host.dataset.ride
+      delete host.dataset.action
       host.style.removeProperty('--scatter')
     },
   }

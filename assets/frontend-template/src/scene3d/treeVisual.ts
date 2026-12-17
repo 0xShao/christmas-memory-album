@@ -358,9 +358,10 @@ export function addTreeVisuals(scene: THREE.Scene) {
       star.visible = coherent > .05
       const crownFlash = flight.returnLight * (1 - airborne)
       star.scale.setScalar((.45 + .55 * coherent + .22 * crownFlash) * (1 - airborne))
-      star.rotation.y = .24 + time * .11
+      star.rotation.set(0, .24 + time * .11, 0)
+      if (flight.summit > 0) star.quaternion.slerp(camera.quaternion, flight.summit)
       glow.scale.setScalar(3.7 + crownFlash * 2.6)
-      glow.material.opacity = coherent * (.78 + Math.sin(time * 1.6) * .08 + beat * .1 + crownFlash * .2)
+      glow.material.opacity = coherent * (.78 + Math.sin(time * 1.6) * .08 + beat * .1 + crownFlash * .2 + flight.summit * (1 - flight.descent) * .32)
       pool.material.opacity = coherent * (.34 + beat * .15)
       shimmer.material.opacity = .42 + spread * .1 + beat * .2
       shimmer.rotation.y = time * .023

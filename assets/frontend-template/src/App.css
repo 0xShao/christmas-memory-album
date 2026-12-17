@@ -169,7 +169,7 @@
 }
 
 .replay-button:hover, .replace-button:hover { color: #f3e6cd; }
-.replace-button { justify-self: end; color: #96929e; }
+.replace-button { justify-self: end; color: #96929e; white-space: nowrap; }
 
 .wordmark {
   display: inline-flex;
@@ -404,6 +404,8 @@
 }
 
 .music-controls {
+  max-width: 100%;
+  box-sizing: border-box;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -417,6 +419,7 @@
 }
 
 .music-play {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   width: 26px;
@@ -431,6 +434,18 @@
 }
 
 .music-play:hover { background: #dcc0933d; }
+.finale-play {
+  flex: none;
+  min-height: 26px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-left: 1px solid #eaca8f40;
+  background: transparent;
+  color: #f0ce96;
+  font: 11px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+.finale-play:hover { color: #fff4d8; }
 .music-play:disabled { cursor: wait; }
 .music-controls select {
   min-height: 26px;

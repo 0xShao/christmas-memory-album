@@ -1,5 +1,6 @@
 import { MathUtils, Vector3, type Quaternion } from 'three'
 import type { MusicPlayback } from '../music'
+import { show } from '../show.ts'
 
 const tau = Math.PI * 2
 const ramp = MathUtils.smoothstep
@@ -51,6 +52,11 @@ export type Flight = {
   stillness: number
   motion: number
   tempo: number
+  playing: boolean
+  scored: boolean
+  summit: number
+  descent: number
+  settled: number
   shape: Shape
   path: Vector3[]
   rolls: Float32Array
@@ -101,7 +107,8 @@ function pose(out: Vector3, shape: Shape, i: number, phase: number, pulse: numbe
 export function createChoreography() {
   const flight: Flight = {
     beat: 0, amount: 0, spin: 0, leap: 0, energy: 0, returnLight: 0, heart: 0, stillness: 0,
-    motion: 0, tempo: 1.5, shape: 'tree', path: Array.from({ length: count }, () => new Vector3()), rolls: new Float32Array(count),
+    motion: 0, tempo: 1.5, playing: false, scored: false, shape: 'tree', summit: 0, descent: 0, settled: 0,
+    path: Array.from({ length: count }, () => new Vector3()), rolls: new Float32Array(count),
   }
   const next = new Vector3()
   let previousTime: number | null = null
@@ -118,6 +125,10 @@ export function createChoreography() {
 
   return {
     hold(now: number) { holdUntil = now + 3200 },
+    resetFinale() {
+      flight.summit = flight.descent = flight.settled = 0
+      flight.scored = false
+    },
     update(track: MusicPlayback | null, now: number, dt: number, enabled: boolean, reduced: boolean) {
       if (track) {
         const { seconds, bpm, beatStart = 0, bass, melody } = track
@@ -141,14 +152,23 @@ export function createChoreography() {
       }
 
       const running = track && enabled && now >= holdUntil && quietFor < .45
+      flight.playing = !!track && !reduced
+      if (track || reduced) {
+        flight.scored = track?.beatStart !== undefined
+        const t = flight.scored && track && !reduced ? track.seconds : 0
+        flight.summit = ramp(t, show.gather, show.launch - .3)
+        flight.descent = MathUtils.clamp((t - show.launch) / (show.landing - show.launch), 0, 1)
+        flight.settled = ramp(t, show.landing, show.end - .15)
+      }
       strength = reduced ? 0 : MathUtils.damp(strength, running ? 1 : 0, running ? 4.4 : 6, dt)
       const beat = clock % 464
+      const finale = flight.scored && beat >= 354
       let index = 0
       while (index + 1 < score.length && score[index + 1][0] <= beat) index++
-      const [start, shape, duration] = score[index]
+      const [start, shape, duration] = finale ? [354, 'tree' as const, 6] : score[index]
       localBeat = beat - start
       transition = duration ? ramp(localBeat, 0, duration) : 1
-      from = score[Math.max(0, index - 1)][1]
+      from = finale ? 'heart' : score[Math.max(0, index - 1)][1]
       to = shape
       direction = index % 2 === 0 ? -1 : 1
       const weight = (name: Shape) => (from === name ? 1 - transition : 0) + (to === name ? transition : 0)

@@ -278,8 +278,6 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
       updateTrails(ornaments, time, flight.amount * (1 - spread) * (1 - .91 * flight.stillness))
     },
     dispose() {
-      frames.dispose()
-      hooks.dispose()
       textures.dispose()
       for (const { button } of ornaments) {
         button.style.transform = ''

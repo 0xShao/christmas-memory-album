@@ -145,12 +145,17 @@ function arrange(context: AudioContext, song: Song) {
   return buffer
 }
 
+type Excerpt = { start: number; end: number; restart: boolean; finish(): void }
+
 export function createMusicPlayer() {
   let context: AudioContext | null = null
   let bus: GainNode | null = null
   let source: AudioBufferSourceNode | null = null
   let fileAudio: HTMLAudioElement | null = null
   let fileSource: MediaElementAudioSourceNode | null = null
+  let fileGain: GainNode | null = null
+  let cutoff: number | undefined
+  let finalFrame: MusicPlayback | null = null
   let selectedFile: File | string | null = null
   let analyser: AnalyserNode | null = null
   const spectrum = new Uint8Array(512)
@@ -161,7 +166,8 @@ export function createMusicPlayer() {
   const buffers = new Map<number, AudioBuffer>()
 
   function stop() {
-    if (fileAudio) fileAudio.onended = null
+    window.clearInterval(cutoff)
+    if (fileAudio) fileAudio.onended = fileAudio.ontimeupdate = fileAudio.onloadedmetadata = null
     fileAudio?.pause()
     source?.stop()
     source?.disconnect()
@@ -172,6 +178,8 @@ export function createMusicPlayer() {
     if (!fileAudio) return
     fileAudio.pause()
     fileSource?.disconnect()
+    fileGain?.disconnect()
+    fileGain = null
     if (selectedFile instanceof File) URL.revokeObjectURL(fileAudio.src)
     fileAudio.removeAttribute('src')
     fileAudio.load()
@@ -189,8 +197,9 @@ export function createMusicPlayer() {
   }
 
   return {
-    async play(index: number, file?: File | string, startAt = 0) {
+    async play(index: number, file?: File | string, clip?: Excerpt) {
       const ticket = ++generation
+      finalFrame = null
       if (!context) {
         context = new AudioContext()
         bus = context.createGain()
@@ -210,25 +219,43 @@ export function createMusicPlayer() {
           selectedFile = file
           fileAudio = new Audio(typeof file === 'string' ? file : URL.createObjectURL(file))
           fileSource = context.createMediaElementSource(fileAudio)
-          fileSource.connect(analyser)
+          fileGain = context.createGain()
+          fileSource.connect(fileGain).connect(analyser)
         }
         const audio = fileAudio
-        audio.loop = !startAt
-        if (startAt) {
-          // Seek on first play and repeat, but keep the playhead on pause.
-          const cue = () => { audio.currentTime = audio.duration <= startAt ? 0 : startAt }
-          if (switching || audio.ended) {
+        audio.loop = !clip
+        if (clip && fileGain) {
+          const gain = fileGain.gain
+          const ctx = context
+          gain.cancelScheduledValues(ctx.currentTime)
+          gain.setValueAtTime(1, ctx.currentTime)
+          const cue = () => { audio.currentTime = audio.duration <= clip.start ? 0 : clip.start }
+          if (clip.restart || switching || audio.ended || audio.currentTime >= clip.end) {
             cue()
-            if (!audio.readyState) audio.addEventListener('loadedmetadata', cue, { once: true })
+            if (!audio.readyState) audio.onloadedmetadata = cue
           }
-          audio.onended = () => {
+          const check = () => {
             if (ticket !== generation || audio !== fileAudio) return
-            cue()
-            void audio.play().catch(() => audio.pause())
+            const left = clip.end - audio.currentTime
+            if (left < 1.2) gain.setTargetAtTime(Math.max(0, left / 1.2) ** 2, ctx.currentTime, .025)
+            if (left > 0 && !audio.ended) return
+            stop()
+            current = -1
+            // The renderer may have been throttled or hidden on the last beat.
+            finalFrame = { seconds: clip.end, bpm: 0, bass: 0, melody: 0 }
+            clip.finish()
           }
+          audio.onended = audio.ontimeupdate = check
+          cutoff = window.setInterval(check, 50)
+          check()
         }
         current = index
-        await Promise.all([resumed, fileAudio.play()])
+        try {
+          await Promise.all([resumed, fileAudio.play()])
+        } catch (error) {
+          if (generation === ticket) stop()
+          throw error
+        }
         return
       }
       await resumed
@@ -257,6 +284,11 @@ export function createMusicPlayer() {
     },
 
     playback(): MusicPlayback | null {
+      if (finalFrame) {
+        const sample = finalFrame
+        finalFrame = null
+        return sample
+      }
       if (context?.state !== 'running' || !analyser) return null
       const filePlaying = fileAudio && !fileAudio.paused && fileAudio.readyState >= 2
       if (!source?.buffer && !filePlaying) return null
