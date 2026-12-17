@@ -3,6 +3,11 @@ import type { MutableRefObject } from 'react'
 import { createMusicPlayer, songNames, type MusicPlayback } from './music'
 import { connectYouTubeClock } from './youtubeClock'
 
+const [christmasAudio] = Object.values(import.meta.glob<string>(
+  './assets/music/all-i-want-for-christmas-is-you.{mp3,m4a,wav,aac}',
+  { eager: true, query: '?url', import: 'default' },
+))
+
 const originals = [
   {
     title: 'Christmas List',
@@ -14,6 +19,7 @@ const originals = [
   {
     title: 'All I Want for Christmas Is You',
     artist: 'Mariah Carey',
+    audio: christmasAudio,
     video: 'yXQViqx6GMY',
     apple: 'https://music.apple.com/us/song/1777295881',
     bpm: 150,
@@ -37,7 +43,8 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
   const recording = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const request = useRef(0)
-  const original = originals[song - songNames.length]
+  const recordingTrack = originals[song - songNames.length]
+  const original = recordingTrack?.audio ? undefined : recordingTrack
 
   useEffect(() => () => {
     request.current++
@@ -52,7 +59,11 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
   useEffect(() => {
     const container = recording.current
     if (!original) {
-      playback.current = () => player.current?.playback() ?? null
+      playback.current = () => {
+        const sample = player.current?.playback()
+        if (!sample || !recordingTrack?.audio) return sample ?? null
+        return { ...sample, bpm: recordingTrack.bpm, beatStart: recordingTrack.beatStart }
+      }
       return () => { playback.current = null }
     }
     if (!showOriginal || !container) return
@@ -74,14 +85,15 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
       playback.current = null
       clock.dispose()
     }
-  }, [original, playback, showOriginal])
+  }, [original, playback, recordingTrack, showOriginal])
 
   async function play(index: number, file = localSong) {
     const ticket = ++request.current
     player.current ??= createMusicPlayer()
     setStatus('loading')
     try {
-      await player.current.play(index, index === fileIndex ? file : undefined)
+      const audio = index === fileIndex ? file : originals[index - songNames.length]?.audio
+      await player.current.play(index, audio)
       if (ticket === request.current) setStatus('playing')
     } catch {
       if (ticket === request.current) setStatus('unavailable')
@@ -96,7 +108,8 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
 
   function changeSong(index: number) {
     setSong(index)
-    if (index >= songNames.length && index < fileIndex) {
+    const track = originals[index - songNames.length]
+    if (track && !track.audio) {
       pause()
       setShowOriginal(true)
     } else {
@@ -147,7 +160,7 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
         </button>
         <select
           aria-label="切换圣诞歌曲"
-          title={original?.title ?? songNames[song] ?? localSong?.name}
+          title={recordingTrack?.title ?? songNames[song] ?? localSong?.name}
           value={song}
           onChange={(event) => changeSong(Number(event.currentTarget.value))}
         >

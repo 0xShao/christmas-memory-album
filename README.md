@@ -23,9 +23,11 @@ npm run dev
 - [《Christmas List》— Anson Seabra](https://www.youtube.com/watch?v=6mxfDARV9yw)
 - [《All I Want for Christmas Is You》— Mariah Carey](https://www.youtube.com/watch?v=yXQViqx6GMY)
 
-默认曲目是 Mariah Carey 的《All I Want for Christmas Is You》。点击底部播放按钮打开官方播放器，再在播放器内开始播放。原唱需要联网，播放器也提供 Apple Music 入口。
+默认曲目是 Mariah Carey 的《All I Want for Christmas Is You》。仓库未附带原唱音频，点击播放会打开联网的官方播放器。
 
-在树形画面播放音乐后，照片会自动分批飞出，沿三层金色轨道交错旋转，再划出抛物线，拖着星光螺旋聚回树上。每轮 32 拍，下一轮会换方向。原唱使用播放器进度和预设节拍驱动，内置器乐和本地音频还会根据声音强弱调整动作。
+要让相册直接播放这首歌，在模板中创建 `src/assets/music/` 目录，放入 `all-i-want-for-christmas-is-you.mp3`，也可以用同名的 M4A、WAV 或 AAC 文件。重新构建后，点底部播放按钮即可循环播放。内置的文件会随网页一起发布，请只使用可分发的音频。
+
+在树形画面播放音乐后，照片会自动分批飞出，沿三层金色轨道交错旋转，再划出抛物线，拖着星光螺旋聚回树上。每轮 32 拍，下一轮会换方向。官方播放器使用播放进度和预设节拍驱动，内置音频和本地选取的歌曲还会根据声音强弱调整动作。
 
 拖动可以接管镜头。点「展开星空」或张开手掌可以让照片停留在相册中，方便逐张查看。点「聚成圣诞树」或握拳后会先收拢照片，稍后跟随音乐继续。暂停音乐时，树会恢复缓慢旋转。
 

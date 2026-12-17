@@ -151,7 +151,7 @@ export function createMusicPlayer() {
   let source: AudioBufferSourceNode | null = null
   let fileAudio: HTMLAudioElement | null = null
   let fileSource: MediaElementAudioSourceNode | null = null
-  let selectedFile: File | null = null
+  let selectedFile: File | string | null = null
   let analyser: AnalyserNode | null = null
   const spectrum = new Uint8Array(512)
   let current = -1
@@ -171,7 +171,7 @@ export function createMusicPlayer() {
     if (!fileAudio) return
     fileAudio.pause()
     fileSource?.disconnect()
-    URL.revokeObjectURL(fileAudio.src)
+    if (selectedFile instanceof File) URL.revokeObjectURL(fileAudio.src)
     fileAudio.removeAttribute('src')
     fileAudio.load()
     fileAudio = null
@@ -188,7 +188,7 @@ export function createMusicPlayer() {
   }
 
   return {
-    async play(index: number, file?: File) {
+    async play(index: number, file?: File | string) {
       const ticket = ++generation
       if (!context) {
         context = new AudioContext()
@@ -206,7 +206,7 @@ export function createMusicPlayer() {
         if (file !== selectedFile || !fileAudio) {
           releaseFile()
           selectedFile = file
-          fileAudio = new Audio(URL.createObjectURL(file))
+          fileAudio = new Audio(typeof file === 'string' ? file : URL.createObjectURL(file))
           fileAudio.loop = true
           fileSource = context.createMediaElementSource(fileAudio)
           fileSource.connect(analyser)
