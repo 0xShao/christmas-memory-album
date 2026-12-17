@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { mountStarfield } from './starfield'
+import type { AlbumScene } from './scene3d/renderer'
 import { brightStars, starAnchors } from './tree'
 import type { Point } from './tree'
 import { albumPhotos, usePhotoLibrary } from './photoStorage'
 import MusicControls from './MusicControls'
+import type { MusicPlayback } from './music'
 import PhotoEditor from './PhotoEditor'
 import CameraGestures from './CameraGestures'
 import './App.css'
@@ -24,8 +26,11 @@ const photoSparks = Array.from({ length: 24 }, (_, index) => {
 export default function App() {
   const scene = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const canvas3d = useRef<HTMLCanvasElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
-  const starfield = useRef<ReturnType<typeof mountStarfield>>(null)
+  const starfield = useRef<AlbumScene | null>(null)
+  const playback = useRef<(() => MusicPlayback | null) | null>(null)
+  const sceneState = useRef({ scattered: false, interacted: false, playerOpen: false })
   const openingTimer = useRef<number | null>(null)
   const advanceTicket = useRef({ id: 0 })
   const opener = useRef<HTMLElement | null>(null)
@@ -38,19 +43,50 @@ export default function App() {
   const [lastPhoto, setLastPhoto] = useState(0)
   const [scattered, setScattered] = useState(false)
   const { photos, replacePhoto } = usePhotoLibrary()
-  const photoAt = (index: number) => photos.get(index)?.url ?? albumPhotos[index]
+  const photoSources = useMemo(() => albumPhotos.map((url, index) => photos.get(index)?.url ?? url), [photos])
+  const sourcesRef = useRef(photoSources)
+  const photoAt = (index: number) => photoSources[index]
 
   useEffect(() => {
     const host = scene.current
     const surface = canvas.current
-    if (!host || !surface) return
+    const webgl = canvas3d.current
+    if (!host || !surface || !webgl) return
 
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.photo-star'))
-    const field = mountStarfield(host, surface, buttons)
+    let active = true
+    let field: AlbumScene | null = mountStarfield(host, surface, buttons)
     starfield.current = field
     const advance = advanceTicket.current
+    const state = sceneState.current
 
+    function restoreFallback() {
+      if (!active || !host || !surface) return
+      field?.destroy()
+      field = mountStarfield(host, surface, buttons)
+      starfield.current = field
+      field?.finishIntro()
+      field?.spreadPhotos(state.scattered)
+    }
+
+    if (typeof WebGL2RenderingContext !== 'undefined') {
+      void import('./scene3d/renderer').then(({ mountThreeAlbum }) => {
+        if (!active) return
+        field?.destroy()
+        field = null
+        try {
+          field = mountThreeAlbum(host, webgl, buttons, sourcesRef.current, () => playback.current?.() ?? null, restoreFallback)
+          starfield.current = field
+          field.setPlayerOpen?.(state.playerOpen)
+          if (state.interacted) field.finishIntro()
+          if (state.scattered) field.spreadPhotos(true)
+        } catch {
+          restoreFallback()
+        }
+      }).catch(() => undefined)
+    }
     return () => {
+      active = false
       advance.id++
       field?.destroy()
       starfield.current = null
@@ -59,6 +95,20 @@ export default function App() {
         openingTimer.current = null
       }
     }
+  }, [])
+
+  useEffect(() => {
+    sourcesRef.current = photoSources
+    starfield.current?.setPhotoSources?.(photoSources)
+  }, [photoSources])
+
+  useLayoutEffect(() => {
+    starfield.current?.spreadPhotos(scattered)
+  }, [scattered])
+
+  const layoutForPlayer = useCallback((open: boolean) => {
+    sceneState.current.playerOpen = open
+    starfield.current?.setPlayerOpen?.(open)
   }, [])
 
   useEffect(() => {
@@ -75,6 +125,7 @@ export default function App() {
   function openStar(index: number, trigger: HTMLElement) {
     if (openingTimer.current !== null || photo !== null) return
 
+    sceneState.current.interacted = true
     opener.current = trigger
     const field = starfield.current
     field?.finishIntro()
@@ -141,18 +192,27 @@ export default function App() {
   const nextStar = albumPhotos.findIndex((_, index) => !opened.has(index))
 
   function switchScene(open: boolean) {
+    sceneState.current.scattered = open
+    sceneState.current.interacted = true
     setScattered(open)
-    starfield.current?.spreadPhotos(open)
+  }
+
+  function replayScene() {
+    sceneState.current.scattered = false
+    sceneState.current.interacted = false
+    setScattered(false)
+    starfield.current?.replay()
   }
 
   return (
     <main className="night" ref={scene} data-scene={scattered ? 'galaxy' : 'tree'}>
       <canvas className="sky" ref={canvas} aria-hidden="true" />
+      <canvas className="sky3d" ref={canvas3d} aria-hidden="true" />
 
       <header className="frame-header">
         <div className="wordmark"><span className="brand-star" aria-hidden="true">✦</span> 星夜手记</div>
         <div className="header-tools">
-          <button className="replay-button" type="button" onClick={() => { setScattered(false); starfield.current?.replay() }}>重播开场</button>
+          <button className="replay-button" type="button" onClick={replayScene}>重播开场</button>
           <div className="progress" aria-live="polite" aria-atomic="true">
             <span>已点亮 <strong>{formatNumber(opened.size)}</strong> / {albumPhotos.length}</span>
             <span className="progress-track" aria-hidden="true">
@@ -196,7 +256,7 @@ export default function App() {
             type="button"
           >
             <span className="orbit-photo" aria-hidden="true">
-              <img src={photoAt(index)} alt="" decoding="async" draggable={false} />
+              <img src={photoAt(index)} alt="" decoding="async" loading="lazy" draggable={false} />
             </span>
           </button>
         ))}
@@ -204,10 +264,13 @@ export default function App() {
 
       <footer className="frame-footer">
         <div className="guide-list">
-          <div className="guide guide--mouse"><span className="pointer-icon" aria-hidden="true" /> 移动鼠标，聚拢星光</div>
+          <div className="guide guide--mouse"><span className="pointer-icon" aria-hidden="true" />
+            <span className="guide-2d">移动鼠标，聚拢星光</span>
+            <span className="guide-3d">拖动旋转圣诞树</span>
+          </div>
           <div className="guide"><span className="gift-icon" aria-hidden="true" /> <span className="guide-click">点击</span><span className="guide-tap">轻点</span>亮星，拆开礼物</div>
         </div>
-        <MusicControls />
+        <MusicControls playback={playback} onOriginalVisible={layoutForPlayer} />
         <button className="replace-button" type="button" onClick={() => setEditing(true)}>替换照片</button>
       </footer>
 

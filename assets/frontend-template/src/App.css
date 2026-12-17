@@ -24,7 +24,7 @@
     radial-gradient(ellipse at 88% 33%, #314a9857, transparent 49%);
 }
 
-.sky, .stars {
+.sky, .sky3d, .stars {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -32,10 +32,25 @@
 }
 
 .sky { pointer-events: none; }
+.sky3d { visibility: hidden; pointer-events: none; }
+.night[data-renderer="three"] .sky { visibility: hidden; }
+.night[data-renderer="three"] {
+  background:
+    radial-gradient(ellipse at 73% 74%, #5d3f772b, transparent 36%),
+    radial-gradient(ellipse at 84% 18%, #59417e48, transparent 32%),
+    radial-gradient(ellipse at 78% 45%, #2338669c, transparent 48%),
+    radial-gradient(ellipse at 68% 81%, #192745, transparent 52%),
+    radial-gradient(ellipse at 100% 0%, #17274b, transparent 46%),
+    #070b17;
+}
+.night[data-renderer="three"] .sky3d { visibility: visible; pointer-events: auto; touch-action: pan-y; cursor: grab; }
+.night[data-renderer="three"][data-dragging] .sky3d { cursor: grabbing; }
 .stars { pointer-events: none; z-index: 1; }
 
 .photo-star {
   position: absolute;
+  /* The renderer positions these targets each frame, including reduced-motion jumps. */
+  transition-property: none;
   left: calc(72% + var(--star-x) * 21.9%);
   top: calc(53.5% + var(--star-y) * 37.3%);
   width: 40px;
@@ -47,6 +62,7 @@
   background: radial-gradient(circle, #fff0c5 0 2px, #d0ad7d55 3px, transparent 10px);
   pointer-events: auto;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .photo-star--bright { width: 49px; height: 49px; }
@@ -58,6 +74,13 @@
 
 .canvas-ready .photo-star { top: 0; left: 0; background: transparent; }
 .night[data-forming] .photo-star { pointer-events: none; }
+.night[data-renderer="three"] .photo-star { touch-action: pan-y; }
+.night[data-renderer="three"] .orbit-photo { display: none; }
+.night[data-renderer="three"][data-scene="galaxy"] .photo-star { width: 44px; height: 46px; }
+.night[data-renderer="three"][data-scene="galaxy"] .photo-star:is(:hover, :focus-visible)::before {
+  inset: -5px;
+  border-radius: 8px;
+}
 
 .photo-star::before, .photo-star::after {
   content: '';
@@ -283,6 +306,7 @@
   background: #211d305e;
   cursor: pointer;
   pointer-events: auto;
+  touch-action: manipulation;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -344,6 +368,8 @@
 
 .guide span:first-child { margin-right: 8px; }
 .guide-tap { display: none; }
+.guide-3d, .night[data-renderer="three"] .guide-2d { display: none; }
+.night[data-renderer="three"] .guide-3d { display: inline; }
 .pointer-icon {
   width: 12px;
   height: 14px;
@@ -429,12 +455,11 @@
 }
 
 .recording-panel {
-  position: absolute;
+  position: fixed;
   z-index: 3;
-  bottom: calc(100% + 11px);
-  left: 50%;
-  width: min(410px, calc(100vw - var(--edge) - var(--edge)));
-  transform: translateX(-50%);
+  bottom: 75px;
+  left: var(--edge);
+  width: min(365px, calc(100vw - var(--edge) - var(--edge)));
   padding: 11px;
   border: 1px solid #eac69858;
   border-radius: 10px;
@@ -473,8 +498,27 @@
   font-size: 11px;
 }
 
-.recording-links a { color: #e4cb9e; text-underline-offset: 3px; }
-.recording-links a:hover { color: #fff1d5; }
+.recording-links :is(a, button) { color: #e4cb9e; text-underline-offset: 3px; }
+.recording-links :is(a, button):hover { color: #fff1d5; }
+.recording-links button {
+  border: none;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+@media (min-width: 761px) {
+  .night:has(.recording-panel) .intro { top: 30%; }
+}
+
+@media (min-width: 761px) and (max-height: 800px) {
+  .night:has(.recording-panel) .intro { top: 24%; }
+  .night:has(.recording-panel) .intro h1 { font-size: clamp(46px, 7vh, 58px); }
+  .night:has(.recording-panel) .intro-flourish { display: none; }
+  .night:has(.recording-panel) .intro p { margin: 8px 0 14px; }
+}
 
 .opening-gift {
   position: absolute;
@@ -743,6 +787,7 @@
   .camera-button { gap: 4px; }
   .orbit-photo { width: clamp(22px, 7.6vw, 38px); padding: 2px 2px 4px; }
   .night[data-scene="galaxy"] .photo-star { width: min(38px, 9vw); height: min(42px, 10vw); }
+  .night[data-renderer="three"][data-scene="galaxy"] .photo-star { width: min(37px, 9.3vw); height: 37px; }
   .photo-star {
     left: calc(50% + var(--star-x) * 42%);
     top: calc(70% + var(--star-y) * 20.6%);
@@ -752,7 +797,20 @@
   .photo-star--bright { width: 38px; height: 38px; }
   .photo-star--hero { width: 64px; height: 64px; }
   .frame-footer { bottom: 18px; display: flex; justify-content: space-between; }
-  .recording-panel { left: 0; transform: none; }
+  .recording-panel {
+    top: max(56px, calc(env(safe-area-inset-top) + 34px));
+    bottom: auto;
+    width: min(260px, calc(100vw - var(--edge) - var(--edge)));
+    padding: 7px;
+  }
+  .recording-heading { margin-bottom: 4px; }
+  .recording-heading small { display: none; }
+  .recording-links { margin-top: 5px; gap: 4px; font-size: 10px; }
+  .night:has(.recording-panel) .intro { top: max(327px, calc(env(safe-area-inset-top) + 305px)); }
+  .night:has(.recording-panel) .intro :is(h1, p, .intro-flourish) { display: none; }
+  .night:has(.recording-panel) .intro-actions .light-button { min-height: 35px; }
+  .night:has(.recording-panel) .intro-actions { column-gap: 4px; }
+  .night:has(.recording-panel) .intro-actions .scene-button { padding-inline: 5px; }
   .guide-list { display: none; }
   .header-tools { gap: 11px; }
   .progress { min-width: 85px; }
@@ -769,6 +827,6 @@
   .photo-sparks { display: none; }
   *, *::before, *::after {
     animation-duration: .01ms !important;
-    transition-duration: .01ms !important;
+    transition-duration: 0s !important;
   }
 }

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { createMusicPlayer, songNames } from './music'
+import type { MutableRefObject } from 'react'
+import { createMusicPlayer, songNames, type MusicPlayback } from './music'
+import { connectYouTubeClock } from './youtubeClock'
 
 const originals = [
   {
@@ -7,20 +9,32 @@ const originals = [
     artist: 'Anson Seabra',
     video: '6mxfDARV9yw',
     apple: 'https://music.apple.com/us/song/1655026598',
+    bpm: 0,
   },
   {
     title: 'All I Want for Christmas Is You',
     artist: 'Mariah Carey',
     video: 'yXQViqx6GMY',
     apple: 'https://music.apple.com/us/song/1777295881',
+    bpm: 150,
+    beatStart: 50,
   },
 ]
+const fileIndex = songNames.length + originals.length
 
-export default function MusicControls() {
-  const [song, setSong] = useState(0)
+type MusicControlsProps = {
+  playback: MutableRefObject<(() => MusicPlayback | null) | null>
+  onOriginalVisible(open: boolean): void
+}
+
+export default function MusicControls({ playback, onOriginalVisible }: MusicControlsProps) {
+  const [song, setSong] = useState(songNames.length + 1)
   const [status, setStatus] = useState<'paused' | 'loading' | 'playing' | 'unavailable'>('paused')
   const [showOriginal, setShowOriginal] = useState(false)
+  const [localSong, setLocalSong] = useState<File>()
+  const fileInput = useRef<HTMLInputElement>(null)
   const player = useRef<ReturnType<typeof createMusicPlayer> | null>(null)
+  const recording = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const request = useRef(0)
   const original = originals[song - songNames.length]
@@ -31,12 +45,43 @@ export default function MusicControls() {
     player.current = null
   }, [])
 
-  async function play(index: number) {
+  useEffect(() => {
+    onOriginalVisible(showOriginal)
+  }, [onOriginalVisible, showOriginal])
+
+  useEffect(() => {
+    const container = recording.current
+    if (!original) {
+      playback.current = () => player.current?.playback() ?? null
+      return () => { playback.current = null }
+    }
+    if (!showOriginal || !container) return
+
+    const frame = document.createElement('iframe')
+    const params = new URLSearchParams({ playsinline: '1', rel: '0', enablejsapi: '1', origin: location.origin })
+    frame.src = `https://www.youtube-nocookie.com/embed/${original.video}?${params}`
+    frame.title = `${original.title} 官方视频`
+    frame.referrerPolicy = 'strict-origin-when-cross-origin'
+    frame.allow = 'encrypted-media; picture-in-picture; fullscreen'
+    frame.allowFullscreen = true
+    container.append(frame)
+    const clock = connectYouTubeClock(frame)
+    playback.current = () => {
+      const seconds = clock.time()
+      return seconds === null ? null : { seconds, bpm: original.bpm, beatStart: original.beatStart }
+    }
+    return () => {
+      playback.current = null
+      clock.dispose()
+    }
+  }, [original, playback, showOriginal])
+
+  async function play(index: number, file = localSong) {
     const ticket = ++request.current
     player.current ??= createMusicPlayer()
     setStatus('loading')
     try {
-      await player.current.play(index)
+      await player.current.play(index, index === fileIndex ? file : undefined)
       if (ticket === request.current) setStatus('playing')
     } catch {
       if (ticket === request.current) setStatus('unavailable')
@@ -51,13 +96,21 @@ export default function MusicControls() {
 
   function changeSong(index: number) {
     setSong(index)
-    if (index >= songNames.length) {
+    if (index >= songNames.length && index < fileIndex) {
       pause()
       setShowOriginal(true)
     } else {
       setShowOriginal(false)
       if (status === 'playing' || status === 'loading') void play(index)
     }
+  }
+
+  function chooseFile(file?: File) {
+    if (!file) return
+    setLocalSong(file)
+    setSong(fileIndex)
+    closeOriginal()
+    void play(fileIndex, file)
   }
 
   function closeOriginal() {
@@ -94,7 +147,7 @@ export default function MusicControls() {
         </button>
         <select
           aria-label="切换圣诞歌曲"
-          title={original?.title ?? songNames[song]}
+          title={original?.title ?? songNames[song] ?? localSong?.name}
           value={song}
           onChange={(event) => changeSong(Number(event.currentTarget.value))}
         >
@@ -104,6 +157,7 @@ export default function MusicControls() {
           <optgroup label="原唱">
             {originals.map(({ title }, index) => <option key={title} value={songNames.length + index}>{title}</option>)}
           </optgroup>
+          {localSong && <option value={fileIndex}>{localSong.name}</option>}
         </select>
         {status === 'unavailable' && <span className="music-error" role="status">音乐暂时无法播放</span>}
       </div>
@@ -121,20 +175,25 @@ export default function MusicControls() {
             </div>
             <button className="music-play" type="button" aria-label="收起原唱播放面板" onClick={closeOriginal}>×</button>
           </div>
-          <iframe
-            key={original.video}
-            src={`https://www.youtube-nocookie.com/embed/${original.video}?playsinline=1&rel=0`}
-            title={`${original.title} 官方视频`}
-            referrerPolicy="strict-origin-when-cross-origin"
-            allow="encrypted-media; picture-in-picture; fullscreen"
-            allowFullScreen
-          />
+          <div ref={recording} />
           <div className="recording-links">
             <a href={`https://www.youtube.com/watch?v=${original.video}`} target="_blank" rel="noreferrer">在 YouTube 打开 ↗</a>
             <a href={original.apple} target="_blank" rel="noreferrer">Apple Music ↗</a>
+            <button type="button" onClick={() => fileInput.current?.click()}>选本地音频</button>
           </div>
         </section>
       )}
+      <input
+        ref={fileInput}
+        aria-label="选择本地音乐文件"
+        type="file"
+        accept="audio/*,.mp3,.m4a,.aac,.wav"
+        hidden
+        onChange={(event) => {
+          chooseFile(event.currentTarget.files?.[0])
+          event.currentTarget.value = ''
+        }}
+      />
     </div>
   )
 }

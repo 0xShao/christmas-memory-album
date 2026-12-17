@@ -83,6 +83,14 @@ const songs: Song[] = [
 
 export const songNames = songs.map((song) => song.name)
 
+export type MusicPlayback = {
+  seconds: number
+  bpm: number
+  beatStart?: number
+  bass?: number
+  melody?: number
+}
+
 const pitch = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
 
 function frequency(note: string) {
@@ -141,6 +149,11 @@ export function createMusicPlayer() {
   let context: AudioContext | null = null
   let bus: GainNode | null = null
   let source: AudioBufferSourceNode | null = null
+  let fileAudio: HTMLAudioElement | null = null
+  let fileSource: MediaElementAudioSourceNode | null = null
+  let selectedFile: File | null = null
+  let analyser: AnalyserNode | null = null
+  const spectrum = new Uint8Array(512)
   let current = -1
   let position = 0
   let started = 0
@@ -148,21 +161,61 @@ export function createMusicPlayer() {
   const buffers = new Map<number, AudioBuffer>()
 
   function stop() {
+    fileAudio?.pause()
     source?.stop()
     source?.disconnect()
     source = null
   }
 
+  function releaseFile() {
+    if (!fileAudio) return
+    fileAudio.pause()
+    fileSource?.disconnect()
+    URL.revokeObjectURL(fileAudio.src)
+    fileAudio.removeAttribute('src')
+    fileAudio.load()
+    fileAudio = null
+    fileSource = null
+    selectedFile = null
+  }
+
+  function bandLevel(low: number, high: number, frequencyPerBin: number) {
+    const first = Math.max(1, Math.floor(low / frequencyPerBin))
+    const last = Math.min(spectrum.length, Math.ceil(high / frequencyPerBin))
+    let sum = 0
+    for (let bin = first; bin < last; bin++) sum += spectrum[bin] ** 2
+    return Math.sqrt(sum / (last - first)) / 255
+  }
+
   return {
-    async play(index: number) {
+    async play(index: number, file?: File) {
       const ticket = ++generation
       if (!context) {
         context = new AudioContext()
         bus = context.createGain()
         bus.gain.value = 0.32
-        bus.connect(context.destination)
+        analyser = context.createAnalyser()
+        analyser.fftSize = spectrum.length * 2
+        analyser.smoothingTimeConstant = .65
+        bus.connect(analyser)
+        analyser.connect(context.destination)
       }
-      await context.resume()
+      const resumed = context.resume()
+      if (file && analyser) {
+        stop()
+        if (file !== selectedFile || !fileAudio) {
+          releaseFile()
+          selectedFile = file
+          fileAudio = new Audio(URL.createObjectURL(file))
+          fileAudio.loop = true
+          fileSource = context.createMediaElementSource(fileAudio)
+          fileSource.connect(analyser)
+        }
+        current = index
+        await Promise.all([resumed, fileAudio.play()])
+        return
+      }
+      await resumed
       if (generation !== ticket || !context || !bus) return
 
       stop()
@@ -187,9 +240,26 @@ export function createMusicPlayer() {
       stop()
     },
 
+    playback(): MusicPlayback | null {
+      if (context?.state !== 'running' || !analyser) return null
+      const filePlaying = fileAudio && !fileAudio.paused && fileAudio.readyState >= 2
+      if (!source?.buffer && !filePlaying) return null
+      analyser.getByteFrequencyData(spectrum)
+      const frequencyPerBin = context.sampleRate / analyser.fftSize
+      return {
+        seconds: source?.buffer ? (position + context.currentTime - started) % source.buffer.duration : fileAudio!.currentTime,
+        bpm: songs[current]?.tempo ?? 0,
+        bass: bandLevel(45, 180, frequencyPerBin),
+        melody: bandLevel(260, 1900, frequencyPerBin),
+      }
+    },
+
     destroy() {
       generation++
       stop()
+      releaseFile()
+      analyser?.disconnect()
+      analyser = null
       void context?.close().catch(() => undefined)
       context = null
       bus = null
