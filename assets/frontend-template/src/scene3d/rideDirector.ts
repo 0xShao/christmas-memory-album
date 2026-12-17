@@ -1,19 +1,18 @@
 import { MathUtils } from 'three'
+import { gatherBeat } from '../show.ts'
 import type { Flight } from './choreography'
 
 export type Ride = 'ski' | 'bike' | 'chute'
 type Trick = 'flip' | 'wheelie' | 'kiss'
 const { clamp, lerp, smoothstep, smootherstep } = MathUtils
 
-// Downbeats in the fast section. Let the long bridge and the fade breathe.
+// Leave the last chorus to the skier, already in costume before the preview.
 const sections: [number, Ride][] = [
-  [0, 'ski'], [40, 'bike'], [88, 'chute'], [128, 'ski'], [176, 'bike'],
-  [216, 'chute'], [296, 'bike'], [352, 'ski'],
+  [0, 'ski'], [40, 'bike'], [88, 'chute'], [148, 'ski'],
 ]
 const tricks: [number, Trick][] = [
-  [1, 'flip'], [17, 'kiss'], [28, 'flip'], [48, 'wheelie'], [64, 'wheelie'], [76, 'kiss'],
-  [93, 'kiss'], [136, 'flip'], [152, 'flip'], [165, 'kiss'], [184, 'wheelie'], [202, 'kiss'],
-  [240, 'kiss'], [304, 'wheelie'], [324, 'kiss'], [344, 'kiss'],
+  [1, 'flip'], [28, 'flip'], [48, 'wheelie'], [68, 'wheelie'],
+  [103, 'kiss'], [164, 'flip'],
 ]
 
 export function createRideDirector() {
@@ -50,7 +49,7 @@ export function createRideDirector() {
       energy = MathUtils.damp(energy, flight.energy, 3, dt)
       if (restart) {
         lastBar = -1
-        if (lastScored && lastBeat >= 354 && scored && beat < 4) {
+        if (lastScored && lastBeat >= gatherBeat && scored && beat < 4) {
           desiredHeight = .585
           lastModeBeat = elapsedBeats - 40
         }
@@ -65,7 +64,7 @@ export function createRideDirector() {
     const audible = energy > .23 && flight.energy > .16
     if (advancing && audible && bar !== lastBar && cursor % 4 < .6) {
       lastBar = bar
-      if (scored && (beat < 344 || beat >= 352) && beat < 376) {
+      if (scored && beat < gatherBeat) {
         let i = 0
         while (i + 1 < sections.length && sections[i + 1][0] <= beat) i++
         change(sections[i][1], cursor)
@@ -85,7 +84,7 @@ export function createRideDirector() {
       const local = cursor - nextChange + 40
       const trick = scored ? cue?.[1] : local >= 8 && local < 8.5
         ? (pose.mode === 'ski' ? 'flip' : pose.mode === 'bike' ? 'wheelie' : 'kiss')
-        : local >= 24 && local < 24.5 ? 'kiss' : undefined
+        : undefined
       if (trick && (trick === 'kiss' || (trick === 'flip' ? pose.mode === 'ski' : pose.mode === 'bike'))) {
         pose.trick = trick
         actionBeat = 0
@@ -100,7 +99,7 @@ export function createRideDirector() {
     pose.bike = lerp(fromBike, Number(pose.mode === 'bike'), blend)
     pose.chute = Math.max(0, 1 - pose.ski - pose.bike)
     pose.change = 4 * blend * (1 - blend)
-    if (advancing && (cursor < 400 || !scored)) {
+    if (advancing && (cursor < gatherBeat || !scored)) {
       // Travel down, climb back up, then sail off the summit. No position reset on a cue.
       const velocity = -.0135 * pose.ski + .0156 * pose.bike - .0044 * pose.chute
       desiredHeight = clamp(desiredHeight + delta * velocity, .065, .77)

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { randomGenerator, starAnchors } from '../tree'
 import { flyPhoto, type Flight } from './choreography'
 import { canopyRadius, crownY, treeBottom, treeTop } from './treeVisual'
@@ -143,7 +144,9 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
   const paper = new THREE.MeshStandardMaterial({
     color: '#e7bd7c', emissive: '#a65620', emissiveIntensity: .15, metalness: .41, roughness: .38,
   })
-  const glass = new THREE.PlaneGeometry(.505, .585)
+  // One draw per photo, with a readable print on both sides of the gold frame.
+  const print = new THREE.PlaneGeometry(.505, .585).translate(0, .032, .031)
+  const glass = mergeGeometries([print, print.clone().rotateY(Math.PI)])
   const hookModel = new THREE.TorusGeometry(.047, .014, 5, 10)
   hookModel.translate(0, .402, 0)
   const frames = new THREE.InstancedMesh(frame, paper, buttons.length)
@@ -164,7 +167,6 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
   const ornaments = buttons.map((button, index) => {
     const material = new THREE.MeshBasicMaterial({ color: '#76522d', toneMapped: false })
     const face = new THREE.Mesh(glass, material)
-    face.position.set(0, .032, .031)
     const group = new THREE.Group()
     group.add(face)
     const y = index === 0 ? crownY : THREE.MathUtils.clamp(-starAnchors[index].y * 3.82 + .12, treeBottom + .37, treeTop - .38)
@@ -242,9 +244,9 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
         const free = 1 - flight.stillness * flying
         group.rotateOnWorldAxis(up, (Math.sin(angle) * .33 * (1 - spread * .55) + sway * .13 + lift * .09) * free)
         const bank = Math.sin(flight.spin + angle) * flying * .30
-        const roll = flight.rolls[index]
-        const twirl = Math.atan2(Math.sin(roll), Math.cos(roll))
-        group.rotateZ((Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12 + bank) * free + twirl * (1 - spread) * flight.motion)
+        group.rotateZ((Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12 + bank) * free)
+        const turn = flight.turns[index]
+        if (turn) group.rotateY(Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - spread) * flight.motion)
 
         const pixels = compact ? Math.min(35, width * .084, galleryHeight * height / 6.9) : Math.min(66, width * .048)
         const galleryScale = pixels * (2 * depth * tangent) / (height * frameWidth)

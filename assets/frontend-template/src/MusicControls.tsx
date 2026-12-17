@@ -23,7 +23,7 @@ const originals = [
     audio: christmasAudio,
     video: 'yXQViqx6GMY',
     apple: 'https://music.apple.com/us/song/1777295881',
-    bpm: 150,
+    bpm: show.bpm,
     // Leave a little air before the second vocal entrance at 00:56.700.
     startAt: show.start,
     beatStart: show.beat,

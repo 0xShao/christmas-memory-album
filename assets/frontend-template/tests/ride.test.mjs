@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRideDirector } from '../src/scene3d/rideDirector.ts'
+import { show } from '../src/show.ts'
 
 function run(level, scored = true) {
   const next = createRideDirector()
   const changes = [], tricks = []
   let prev, firstRise = 0
-  for (let frame = 0; frame < 464 * 24; frame++) {
+  const duration = scored ? (show.end - show.beat) * show.bpm / 60 : 464
+  for (let frame = 0; frame < duration * 24; frame++) {
     const beat = frame / 24
     const flight = { beat, motion: 1, playing: true, tempo: 2.5, scored, energy: level(beat) }
     const p = next(flight, 1 / 60, true)
@@ -24,10 +26,16 @@ function run(level, scored = true) {
 }
 test('the fast vocal section keeps a steady rider through each bar-aligned change', () => {
   const { changes, tricks, firstRise } = run(() => .7)
-  assert.deepEqual(changes.map(([beat]) => beat), [40, 88, 128, 176, 216, 296, 352])
+  assert.deepEqual(changes, [[40, 'bike'], [88, 'chute'], [148, 'ski']])
   assert.ok(firstRise > .99)
-  assert.deepEqual(tricks.slice(0, 4).map(([, name]) => name), ['flip','kiss','flip','wheelie'])
-  assert.ok(tricks.every(([beat]) => beat < 400))
+  assert.deepEqual(tricks.filter(([, name]) => name === 'kiss'), [[103, 'kiss']])
+  assert.ok(tricks.some(([, name]) => name === 'wheelie'))
+  assert.ok(tricks.every(([beat]) => beat < 197))
+})
+test('untimed music leaves a full cycle between kisses', () => {
+  const kisses = run(() => .7, false).tricks.filter(([, name]) => name === 'kiss')
+  assert.ok(kisses.length >= 2)
+  for (let i = 1; i < kisses.length; i++) assert.ok(kisses[i][0] - kisses[i - 1][0] >= 119)
 })
 test('quiet passages skip cues and wait for a strong bar, including untimed music', () => {
   for (const scored of [true, false]) {
@@ -52,8 +60,8 @@ test('pausing in mid-air finishes the trick without changing equipment', () => {
 
 test('jumping straight to the ending keeps the skier on screen without a brief motorcycle swap', () => {
   const next = createRideDirector()
-  for (let i = 0; i < 790; i++) {
-    const beat = (194.8 + i / 60 - 56.75) * 2.5
+  for (let i = 0; i < (show.end - show.preview) * 60; i++) {
+    const beat = (show.preview + i / 60 - show.beat) * show.bpm / 60
     const p = next({ playing: true, scored: true, beat, motion: 1, tempo: 2.5, energy: .8 }, 1 / 60, true)
     assert.equal(p.ski, 1)
   }

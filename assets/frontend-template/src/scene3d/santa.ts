@@ -345,7 +345,11 @@ export function addSanta(scene: T.Scene, halo: T.Texture) {
     if (visibility > .98) clock += dt * speed * (1 - rest)
     const air = flight.amount * (1 - summit)
     const heart = flight.heart * air
-    const slope = T.MathUtils.smoothstep(descent, 0, 1)
+    // Ease only the take-off and braking so the shorter note doesn't rush the middle turns.
+    const edge = .14
+    const slope = (descent < edge ? descent ** 2 / (2 * edge)
+      : descent > 1 - edge ? 1 - edge - (1 - descent) ** 2 / (2 * edge)
+      : descent - edge / 2) / (1 - edge)
     const height = lerp(pose.height + Math.sin(clock * .32) * .014, 1 - slope, summit)
     const impact = Math.sin(rest * Math.PI)
     const crouch = .145 * tuck + .108 * impact

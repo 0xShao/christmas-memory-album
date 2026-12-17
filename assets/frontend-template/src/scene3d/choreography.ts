@@ -1,6 +1,6 @@
 import { MathUtils, Vector3, type Quaternion } from 'three'
 import type { MusicPlayback } from '../music'
-import { show } from '../show.ts'
+import { gatherBeat, show } from '../show.ts'
 
 const tau = Math.PI * 2
 const ramp = MathUtils.smoothstep
@@ -8,14 +8,17 @@ const count = 32
 type Shape = 'tree' | 'orbit' | 'heart' | 'cascade' | 'drift' | 'film' | 'wheel'
 type Cue = [beat: number, shape: Shape, transition: number]
 
-// Entries are beats from the fast vocal entrance. Keep the title lines (about
-// 1:34, 2:18 and 3:15) clear for the heart, and leave space between big moves.
-const score: Cue[] = [
+// The two refrains have a longer, steady heart before the next transition.
+const verses: Cue[] = [
   [0, 'tree', 0], [3, 'orbit', 5], [13, 'heart', 4], [23, 'cascade', 4],
   [33, 'tree', 5], [43, 'film', 5], [55, 'drift', 5], [68, 'wheel', 5],
-  [79, 'tree', 5], [88, 'heart', 4], [101, 'orbit', 6], [114, 'tree', 5],
+  [79, 'tree', 5], [88, 'heart', 4], [108, 'orbit', 4], [114, 'tree', 5],
   [124, 'cascade', 4], [139, 'film', 5], [151, 'wheel', 4], [164, 'drift', 6],
-  [181, 'tree', 6], [197, 'heart', 5], [211, 'film', 5], [225, 'orbit', 4],
+  [181, 'tree', 6], [197, 'heart', 5],
+]
+const excerpt: Cue[] = [...verses, [gatherBeat, 'tree', 6]]
+const loop: Cue[] = [
+  ...verses, [211, 'film', 5], [225, 'orbit', 4],
   [239, 'cascade', 4], [252, 'tree', 6], [266, 'drift', 5], [284, 'wheel', 6],
   [292, 'tree', 4], [303, 'orbit', 5], [316, 'film', 4], [328, 'cascade', 5],
   [342, 'heart', 4], [355, 'tree', 5], [369, 'heart', 6], [385, 'wheel', 5],
@@ -59,7 +62,7 @@ export type Flight = {
   settled: number
   shape: Shape
   path: Vector3[]
-  rolls: Float32Array
+  turns: Float32Array
 }
 
 // Camera-local coordinates keep the silhouette legible during a dolly or orbit.
@@ -108,7 +111,7 @@ export function createChoreography() {
   const flight: Flight = {
     beat: 0, amount: 0, spin: 0, leap: 0, energy: 0, returnLight: 0, heart: 0, stillness: 0,
     motion: 0, tempo: 1.5, playing: false, scored: false, shape: 'tree', summit: 0, descent: 0, settled: 0,
-    path: Array.from({ length: count }, () => new Vector3()), rolls: new Float32Array(count),
+    path: Array.from({ length: count }, () => new Vector3()), turns: new Float32Array(count),
   }
   const next = new Vector3()
   let previousTime: number | null = null
@@ -120,8 +123,6 @@ export function createChoreography() {
   let from: Shape = 'tree'
   let to: Shape = 'tree'
   let transition = 0
-  let localBeat = 0
-  let direction = 1
 
   return {
     hold(now: number) { holdUntil = now + 3200 },
@@ -161,16 +162,14 @@ export function createChoreography() {
         flight.settled = ramp(t, show.landing, show.end - .15)
       }
       strength = reduced ? 0 : MathUtils.damp(strength, running ? 1 : 0, running ? 4.4 : 6, dt)
-      const beat = clock % 464
-      const finale = flight.scored && beat >= 354
+      const score = flight.scored ? excerpt : loop
+      const beat = flight.scored ? clock : clock % 464
       let index = 0
       while (index + 1 < score.length && score[index + 1][0] <= beat) index++
-      const [start, shape, duration] = finale ? [354, 'tree' as const, 6] : score[index]
-      localBeat = beat - start
-      transition = duration ? ramp(localBeat, 0, duration) : 1
-      from = finale ? 'heart' : score[Math.max(0, index - 1)][1]
+      const [start, shape, duration] = score[index]
+      transition = duration ? ramp(beat - start, 0, duration) : 1
+      from = score[Math.max(0, index - 1)][1]
       to = shape
-      direction = index % 2 === 0 ? -1 : 1
       const weight = (name: Shape) => (from === name ? 1 - transition : 0) + (to === name ? transition : 0)
       flight.shape = shape
       flight.beat = beat
@@ -184,7 +183,13 @@ export function createChoreography() {
       return flight
     },
     place(view: Quaternion, pulse: number) {
+      flight.turns.fill(0)
       if (flight.amount < .001) return
+      // Alternate frames keep the heart readable. The second wave travels back up.
+      const { beat } = flight
+      const first = beat >= 93 && beat < 103
+      const second = beat >= 203 && beat < 213
+      const wave = flight.scored && (first || second)
       for (let i = 0; i < count; i++) {
         const p = flight.path[i]
         const delay = ((i * 11) % count) / count
@@ -195,10 +200,12 @@ export function createChoreography() {
         if (a !== b) p.lerp(pose(next, b, i, flow, pulse, flight.energy), t)
         p.y += 4 * t * (1 - t) * (.35 + delay * .84)
         p.applyQuaternion(view)
-        // A staggered one-turn flourish. Film strips and hearts stay upright.
-        const roll = to === 'drift' || to === 'orbit' || to === 'cascade'
-          ? ramp(localBeat - delay * 3, 2, 5.25) : 0
-        flight.rolls[i] = direction * (i % 2 ? 1 : -1) * tau * (roll < 1 ? roll : 0)
+        if (wave && i % 2 === (first ? 0 : 1)) {
+          const distance = Math.min(i, count - i) / (count / 2)
+          const start = first ? 93 + 5 * distance : 203 + 5 * (1 - distance)
+          const progress = ramp(beat - start, 0, 4.5)
+          if (progress < 1) flight.turns[i] = (first ? 1 : -1) * tau * progress
+        }
       }
     },
   }
