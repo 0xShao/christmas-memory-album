@@ -23,7 +23,9 @@ const originals = [
     video: 'yXQViqx6GMY',
     apple: 'https://music.apple.com/us/song/1777295881',
     bpm: 150,
-    beatStart: 50,
+    // Leave a little air before the second vocal entrance at 00:56.700.
+    startAt: 56.62,
+    beatStart: 56.75,
   },
 ]
 const fileIndex = songNames.length + originals.length
@@ -70,6 +72,7 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
 
     const frame = document.createElement('iframe')
     const params = new URLSearchParams({ playsinline: '1', rel: '0', enablejsapi: '1', origin: location.origin })
+    if (original.startAt) params.set('start', String(Math.floor(original.startAt)))
     frame.src = `https://www.youtube-nocookie.com/embed/${original.video}?${params}`
     frame.title = `${original.title} 官方视频`
     frame.referrerPolicy = 'strict-origin-when-cross-origin'
@@ -93,7 +96,7 @@ export default function MusicControls({ playback, onOriginalVisible }: MusicCont
     setStatus('loading')
     try {
       const audio = index === fileIndex ? file : originals[index - songNames.length]?.audio
-      await player.current.play(index, audio)
+      await player.current.play(index, audio, originals[index - songNames.length]?.startAt)
       if (ticket === request.current) setStatus('playing')
     } catch {
       if (ticket === request.current) setStatus('unavailable')

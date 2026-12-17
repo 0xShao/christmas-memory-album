@@ -123,6 +123,8 @@ export function mountThreeAlbum(
   let tilt = .145
   let goalTilt = tilt
   let drag: Drag | null = null
+  let momentum = 0
+  let lastDragAt = 0
   const pointer = { x: 0, y: 0, active: false, attraction: 0 }
   let suppressClickUntil = 0
   let resumeSpin = 0
@@ -215,6 +217,10 @@ export function mountThreeAlbum(
     const automatic = !still && !drag && time > resumeSpin
     const flight = choreography.update(soundtrack, time, elapsed, automatic && intro === 1 && spreadTarget === 0, still)
     const sweep = flight.amount * (1 - spread)
+    if (!drag && !still && Math.abs(momentum) > .001) {
+      goalTurn += momentum * elapsed
+      momentum *= Math.exp(-3.85 * elapsed)
+    }
     if (automatic) {
       goalTurn += elapsed * (.126 + musicMotion * .033 + sweep * .17)
       cameraTime += elapsed * (.44 + musicMotion * .15)
@@ -233,6 +239,9 @@ export function mountThreeAlbum(
     camera.lookAt(0, heightOffset, 0)
     camera.rotateZ(Math.sin(cameraTime * .72) * .024 * cameraMotion + Math.sin(flight.spin * .5) * .073 * sweep)
     camera.updateMatrixWorld()
+    choreography.place(camera.quaternion, musicAccent)
+    const formation = sweep > .05 ? flight.shape : 'tree'
+    if (host.dataset.formation !== formation) host.dataset.formation = formation
 
     const cssValue = spread.toFixed(3)
     if (spreadCss !== cssValue) {
@@ -242,7 +251,8 @@ export function mountThreeAlbum(
     const seconds = still ? 0 : time / 1000
     pointer.attraction = THREE.MathUtils.lerp(pointer.attraction, pointer.active && !drag && !still ? 1 : 0, damping)
     visuals.pointer(pointer.x, pointer.y, width, height, pointer.attraction)
-    visuals.update(seconds, intro, spread, musicAccent, flight)
+    const ride = visuals.update(seconds, intro, spread, musicAccent, flight, camera)
+    if (host.dataset.ride !== ride) host.dataset.ride = ride
     photos.update(camera, {
       width, height, time: seconds, intro, spread, reduced: still, playerOpen, flight,
       dance: { phase: dancePhase, intensity: melody, accent: musicAccent },
@@ -284,6 +294,7 @@ export function mountThreeAlbum(
     const target = event.target
     if (event.button !== 0 || drag || !(target === canvas || (target instanceof Element && target.closest('.photo-star')))) return
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, moved: false }
+    lastDragAt = performance.now()
     // A flying photo can move out from under a fingertip between press and release.
     if (target instanceof Element) target.closest('.photo-star')?.setPointerCapture(event.pointerId)
   }
@@ -304,6 +315,10 @@ export function mountThreeAlbum(
       host.setPointerCapture?.(event.pointerId)
     }
     if (drag.moved) {
+      const now = performance.now()
+      const speed = -dx * 8.3 / Math.max(10, now - lastDragAt)
+      momentum = THREE.MathUtils.clamp(THREE.MathUtils.lerp(momentum, speed, .54), -4, 4)
+      lastDragAt = now
       goalTurn -= dx * .0083
       if (event.pointerType !== 'touch') goalTilt = THREE.MathUtils.clamp(goalTilt + dy * .0047, -.06, .62)
       invalidate()
@@ -320,6 +335,7 @@ export function mountThreeAlbum(
     if (!drag || event.pointerId !== drag.id) return
     if (event.type === 'lostpointercapture' && host.hasPointerCapture(event.pointerId)) return
     if (drag.moved) {
+      if (performance.now() - lastDragAt > 100 || reduced.matches) momentum = 0
       resumeSpin = performance.now() + 1250
       suppressClickUntil = performance.now() + 280
     }
@@ -336,6 +352,7 @@ export function mountThreeAlbum(
   }
 
   function motionChange() {
+    momentum = 0
     if (reduced.matches) {
       start = null
       motion = null
@@ -383,6 +400,7 @@ export function mountThreeAlbum(
       if (width <= 760) resize()
     },
     replay() {
+      momentum = 0
       choreography.hold(performance.now())
       spread = spreadTarget = 0
       motion = null
@@ -453,6 +471,8 @@ export function mountThreeAlbum(
       delete host.dataset.morphing
       delete host.dataset.dragging
       delete host.dataset.quality
+      delete host.dataset.formation
+      delete host.dataset.ride
       host.style.removeProperty('--scatter')
     },
   }

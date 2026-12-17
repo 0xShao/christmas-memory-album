@@ -161,6 +161,7 @@ export function createMusicPlayer() {
   const buffers = new Map<number, AudioBuffer>()
 
   function stop() {
+    if (fileAudio) fileAudio.onended = null
     fileAudio?.pause()
     source?.stop()
     source?.disconnect()
@@ -188,7 +189,7 @@ export function createMusicPlayer() {
   }
 
   return {
-    async play(index: number, file?: File | string) {
+    async play(index: number, file?: File | string, startAt = 0) {
       const ticket = ++generation
       if (!context) {
         context = new AudioContext()
@@ -203,13 +204,28 @@ export function createMusicPlayer() {
       const resumed = context.resume()
       if (file && analyser) {
         stop()
+        const switching = current !== index
         if (file !== selectedFile || !fileAudio) {
           releaseFile()
           selectedFile = file
           fileAudio = new Audio(typeof file === 'string' ? file : URL.createObjectURL(file))
-          fileAudio.loop = true
           fileSource = context.createMediaElementSource(fileAudio)
           fileSource.connect(analyser)
+        }
+        const audio = fileAudio
+        audio.loop = !startAt
+        if (startAt) {
+          // Seek on first play and repeat, but keep the playhead on pause.
+          const cue = () => { audio.currentTime = audio.duration <= startAt ? 0 : startAt }
+          if (switching || audio.ended) {
+            cue()
+            if (!audio.readyState) audio.addEventListener('loadedmetadata', cue, { once: true })
+          }
+          audio.onended = () => {
+            if (ticket !== generation || audio !== fileAudio) return
+            cue()
+            void audio.play().catch(() => audio.pause())
+          }
         }
         current = index
         await Promise.all([resumed, fileAudio.play()])

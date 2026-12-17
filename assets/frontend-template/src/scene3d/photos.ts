@@ -232,20 +232,23 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
           moving.set(Math.cos(phase) * distance, (slot.y - .5) * (1 - intro) * 6, Math.sin(phase) * distance)
           position.multiplyScalar(intro).add(moving)
         }
-        const flying = flight.amount > .001 ? flyPhoto(position, index, flight, dance.accent) * (1 - spread) : 0
+        const flying = flight.amount > .001 ? flyPhoto(position, index, flight) * (1 - spread) : 0
         position.lerp(target, spread)
         position.y += (sway * .048 + lift * .073) * spread
         position.x += Math.cos(angle) * arc * .58
         position.z += Math.sin(angle) * arc * .69
         group.position.copy(position)
         group.quaternion.copy(camera.quaternion)
-        group.rotateOnWorldAxis(up, Math.sin(angle) * .33 * (1 - spread * .55) + sway * .13 + lift * .09)
-        const bank = Math.sin(flight.spin + angle) * flying * .34
-        group.rotateZ(Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12 + bank)
+        const free = 1 - flight.stillness * flying
+        group.rotateOnWorldAxis(up, (Math.sin(angle) * .33 * (1 - spread * .55) + sway * .13 + lift * .09) * free)
+        const bank = Math.sin(flight.spin + angle) * flying * .30
+        const roll = flight.rolls[index]
+        const twirl = Math.atan2(Math.sin(roll), Math.cos(roll))
+        group.rotateZ((Math.sin(angle * 1.8) * (.16 + spread * .06) + arc * Math.sin(angle) * .22 + sway * .12 + bank) * free + twirl * (1 - spread) * flight.motion)
 
         const pixels = compact ? Math.min(35, width * .084, galleryHeight * height / 6.9) : Math.min(66, width * .048)
         const galleryScale = pixels * (2 * depth * tangent) / (height * frameWidth)
-        const naturalScale = .76 + (index % 4) * .066 + flying * (.44 - .08 * flight.leap)
+        const naturalScale = .76 + (index % 4) * .066 + flying * (.27 - .20 * flight.heart - .08 * flight.leap)
         group.scale.setScalar(THREE.MathUtils.lerp(naturalScale, galleryScale, spread) * (.22 + .78 * intro) * (1 + lift * .13))
         group.visible = index !== 0 || spread > .09 || flying > .12
         if (group.visible) {
@@ -272,7 +275,7 @@ export function addPhotoOrnaments(scene: THREE.Scene, buttons: HTMLButtonElement
         mesh.count = visibleCount
         mesh.instanceMatrix.needsUpdate = true
       }
-      updateTrails(ornaments, time, flight.amount * (1 - spread))
+      updateTrails(ornaments, time, flight.amount * (1 - spread) * (1 - .91 * flight.stillness))
     },
     dispose() {
       frames.dispose()

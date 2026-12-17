@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { randomGenerator } from '../tree'
 import type { Flight } from './choreography'
+import { addSanta, trackPoint } from './santa'
 
 export const treeBottom = -3.95
 export const treeTop = 4.05
@@ -25,8 +26,8 @@ const vertexShader = `
   uniform float uAttraction;
   uniform float uBeat;
   uniform float uFlight;
-  uniform float uSpin;
-  uniform float uPhrase;
+  uniform vec3 uPath[32];
+  uniform float uHeart;
   uniform float uEnergy;
   uniform float uReturnLight;
   attribute vec3 aLoose;
@@ -49,23 +50,16 @@ const vertexShader = `
     away.xz = rotate(away.xz, uSpread * 1.7 + aPhase * .29);
     vec3 p = mix(mix(from, position, uIntro), away, uSpread);
     if (uFlight > 0.001) {
-      float band = floor(clamp(aLoose.y / 8.8 + 0.5, 0.0, 0.999) * 3.0);
-      float lane = band - 1.0;
-      float angle = aPhase + uSpin * (2.0 * abs(lane) - 1.0) + 0.34 * lane;
-      float delay = fract(aPhase * 31.42);
-      float jump = clamp((uPhrase - 13.0 - delay * 3.9 - band * 0.8) / 4.55, 0.0, 1.0);
-      float arc = 4.0 * jump * (1.0 - jump);
-      float radius = 4.32 - abs(lane) * 0.83 + uEnergy * 0.46 + uBeat * 0.40;
-      float offset = sin(aPhase * 78.0 + uTime) * 0.26;
-      vec3 orbit = vec3(
-        cos(angle) * (radius + offset),
-        lane * 2.04 + cos(angle + band) * 0.61 + position.x * 0.25,
-        sin(angle) * (radius + offset)
-      );
-      float bow = (lane == 0.0 ? -0.88 : 0.86) * arc;
-      orbit.xz = orbit.xz * (1.0 - 2.0 * jump) + vec2(-orbit.z, orbit.x) * bow;
-      orbit.y += arc * (2.62 - 1.45 * lane + 0.65 * uEnergy);
-      p = mix(p, orbit, uFlight);
+      float track = fract(aPhase / 6.2831853 + uTime * .013) * 32.0;
+      int i = int(track);
+      vec3 start = uPath[i];
+      vec3 end = uPath[(i + 1) % 32];
+      float connected = 1.0 - smoothstep(1.55, 2.55, distance(start, end));
+      vec3 path = mix(start, end, connected * fract(track));
+      float dust = mix(.04, .23, pow(fract(aPhase * 175.0), 3.0)) * (1.0 - .48 * uHeart);
+      path += aLoose * dust * (.88 + uEnergy * .28);
+      path -= vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z) * .46;
+      p = mix(p, path, uFlight);
     }
     p.y += sin(uTime * 1.13 + aPhase) * (.017 + .067 * uSpread);
     vec4 view = modelViewMatrix * vec4(p, 1.0);
@@ -75,10 +69,11 @@ const vertexShader = `
     gl_Position.xy += delta * gl_Position.w * pull * uAttraction * 0.52;
     float distanceScale = 19.0 / max(8.0, -view.z);
     float twinkle = .5 + .5 * sin(uTime * 1.76 + aPhase);
-    float sweepHeight = (uPhrase - 25.0) * 1.75 - 4.5;
+    float sweepHeight = (1.0 - uFlight) * 9.0 - 4.5;
     float sweep = uReturnLight * (1.0 - smoothstep(0.0, 0.95, abs(position.y - sweepHeight)));
     gl_PointSize = clamp(aSize * uPixelRatio * distanceScale * (1.0 + uBeat * .26 + sweep * .85), 1.1, 28.0);
     vColor = mix(aColor, vec3(.47, .53, 1.0), uSpread * .32);
+    vColor = mix(vColor, vec3(1.0, .32, .26), uHeart * uFlight * .52);
     vLight = (.58 + .58 * twinkle + uBeat * .26 + pull * uAttraction + sweep * .8) * clamp(1.39 + view.z * .025, .60, 1.0);
   }
 `
@@ -137,7 +132,7 @@ function treeParticles() {
       uTime: { value: 0 }, uIntro: { value: 0 }, uSpread: { value: 0 }, uPixelRatio: { value: 1 },
       uPointer: { value: new THREE.Vector2() }, uViewport: { value: new THREE.Vector2() },
       uAttraction: { value: 0 }, uBeat: { value: 0 },
-      uFlight: { value: 0 }, uSpin: { value: 0 }, uPhrase: { value: 0 }, uEnergy: { value: 0 },
+      uFlight: { value: 0 }, uPath: { value: [] }, uHeart: { value: 0 }, uEnergy: { value: 0 },
       uReturnLight: { value: 0 },
     },
     vertexShader, fragmentShader, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -150,16 +145,32 @@ function treeParticles() {
 
 function spiral() {
   const spine: THREE.Vector3[] = []
+  const inside: THREE.Vector3[] = []
+  const deckPositions: number[] = []
+  const triangles: number[] = []
   for (let index = 0; index <= 290; index++) {
     const t = index / 290
-    const y = THREE.MathUtils.lerp(treeBottom + .03, treeTop - .31, t)
-    const angle = t * tau * 4.7 + .43
-    const radius = .14 + 3.36 * (1 - t) ** 1.1
-    spine.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius))
+    const width = .242 * (1 - .88 * THREE.MathUtils.smoothstep(t, .77, 1))
+    const outer = trackPoint(t, new THREE.Vector3(), width)
+    const inner = trackPoint(t, new THREE.Vector3(), -width)
+    spine.push(outer)
+    inside.push(inner)
+    deckPositions.push(outer.x, outer.y, outer.z, inner.x, inner.y, inner.z, outer.x, outer.y - .073, outer.z)
+    const j = index * 3
+    if (index) triangles.push(j - 3, j - 2, j, j - 2, j + 1, j, j - 3, j, j - 1, j - 1, j, j + 2)
   }
 
   const curve = new THREE.CatmullRomCurve3(spine)
   const groups = new THREE.Group()
+  const surface = new THREE.BufferGeometry()
+  surface.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3))
+  surface.setIndex(triangles)
+  surface.computeVertexNormals()
+  const deck = new THREE.Mesh(surface, new THREE.MeshStandardMaterial({
+    color: '#b11b25', emissive: '#580b09', metalness: .29, roughness: .55,
+    side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true,
+  }))
+  deck.renderOrder = -1
   const filament = new THREE.Mesh(
     new THREE.TubeGeometry(curve, 290, .022, 5, false),
     new THREE.MeshBasicMaterial({ color: '#ffdd8b', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -191,8 +202,11 @@ function spiral() {
     `,
     fragmentShader, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }))
-  groups.add(glow, filament, glints)
-  return { groups, filament, glow, glints }
+  const innerRail = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(inside), 290, .016, 4, false), filament.material,
+  )
+  groups.add(deck, innerRail, glow, filament, glints)
+  return { groups, deck, filament, glow, glints }
 }
 
 function crownStar() {
@@ -249,7 +263,7 @@ function driftingLights(halo: THREE.Texture, color: string, count: number, size:
   }))
 }
 
-function horizon() {
+function horizon(halo: THREE.Texture) {
   const random = randomGenerator(9744)
   const positions: number[] = []
   for (let index = 0; index < 760; index++) {
@@ -260,7 +274,7 @@ function horizon() {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   const stars = new THREE.Points(geometry, new THREE.PointsMaterial({
-    color: '#b7c8fb', size: .055, transparent: true, opacity: .72, depthWrite: false,
+    map: halo, color: '#b7c8fb', size: .088, transparent: true, opacity: .72, depthWrite: false,
   }))
 
   const rings = new THREE.Group()
@@ -283,6 +297,7 @@ export function addTreeVisuals(scene: THREE.Scene) {
   const ribbons = spiral()
   const star = crownStar()
   const halo = haloTexture()
+  const santa = addSanta(scene, halo)
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: halo, color: '#ffce7c', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }))
@@ -298,7 +313,7 @@ export function addTreeVisuals(scene: THREE.Scene) {
   )
   pool.rotation.x = -Math.PI / 2
   pool.position.y = treeBottom - .17
-  const { stars, rings } = horizon()
+  const { stars, rings } = horizon(halo)
 
   const fill = new THREE.HemisphereLight('#b7ceff', '#5c3919', 1.45)
   const key = new THREE.DirectionalLight('#fff0d8', 2.65)
@@ -321,25 +336,27 @@ export function addTreeVisuals(scene: THREE.Scene) {
       shimmer.geometry.setDrawRange(0, count >= 5000 ? 168 : 102)
       bokeh.geometry.setDrawRange(0, count >= 5000 ? 68 : 42)
     },
-    update(time: number, intro: number, spread: number, beat: number, flight: Flight) {
+    update(time: number, intro: number, spread: number, beat: number, flight: Flight, camera: THREE.Camera) {
       const airborne = flight.amount * (1 - spread)
       const coherent = intro ** 2 * (1 - spread) * (1 - airborne)
       particles.material.uniforms.uFlight.value = airborne
-      particles.material.uniforms.uSpin.value = flight.spin
-      particles.material.uniforms.uPhrase.value = flight.beat
+      particles.material.uniforms.uPath.value = flight.path
+      particles.material.uniforms.uHeart.value = flight.heart
       particles.material.uniforms.uEnergy.value = flight.energy
       particles.material.uniforms.uReturnLight.value = flight.returnLight * (1 - spread)
       particles.material.uniforms.uTime.value = time
       particles.material.uniforms.uBeat.value = beat
       particles.material.uniforms.uIntro.value = intro
       particles.material.uniforms.uSpread.value = spread
+      const ride = santa(time, THREE.MathUtils.smoothstep(intro, .64, .99) * (1 - spread), beat, flight, camera)
+      ribbons.deck.material.opacity = .92 * coherent
       ribbons.filament.material.opacity = (.86 + beat * .13) * coherent
       ribbons.glow.material.opacity = (.25 + beat * .17) * coherent
       ribbons.glints.material.uniforms.uTime.value = time
       ribbons.glints.material.uniforms.uLight.value = coherent * (.76 + beat * .22)
       ribbons.groups.visible = coherent > .01
       star.visible = coherent > .05
-      const crownFlash = flight.returnLight * THREE.MathUtils.smoothstep(flight.beat, 29, 30)
+      const crownFlash = flight.returnLight * (1 - airborne)
       star.scale.setScalar((.45 + .55 * coherent + .22 * crownFlash) * (1 - airborne))
       star.rotation.y = .24 + time * .11
       glow.scale.setScalar(3.7 + crownFlash * 2.6)
@@ -355,6 +372,7 @@ export function addTreeVisuals(scene: THREE.Scene) {
       for (const ring of rings.children as THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>[]) {
         ring.material.opacity = (ring.material.color.r > .2 ? .28 : .18) * (1 - spread) * (1 - airborne)
       }
+      return ride
     },
   }
 }
